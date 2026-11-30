@@ -123,3 +123,4 @@ quota-interrupt: {
 | 2026-11-30 | loop 启动：P1 已批准，阈值覆盖见上 |
 
 | 2026-11-30 20:5x | 发布：npm routing-planner@0.1.1（latest）；图标两处（page/icon.svg 标签单色、magpie.icon 卡片渐变 data URI）；补 LICENSE（包内+仓库根）、中英 summary、opencode 搜索关键词；GitHub 打 magpie-plugin topic（monorepo 吃不到 Unofficial 收录，仅作标记）；沙箱 npm 安装链路验证通过 |
+| 2026-11-30 21:0x | 社区 registry PR：magpie-community/plugins#1759（registry.json +3 行，条目 kind: page、图标走 raw 直链、npm 0.1.1 已在架）；克隆两次失败（代理坏包/超慢）改走 GitHub contents API 完成分支提交 |
