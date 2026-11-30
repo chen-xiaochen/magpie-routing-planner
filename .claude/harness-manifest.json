@@ -1,0 +1,63 @@
+{
+  "version": "1.0.0",
+  "doukuiVersion": "0.9.0",
+  "plugins": {
+    "provider-role-registry": {
+      "enabled": true
+    },
+    "hook-skill-gate": {
+      "enabled": true
+    },
+    "hook-session-start": {
+      "enabled": true
+    },
+    "skill-task-creator": {
+      "enabled": true
+    },
+    "skill-batch-task-creator": {
+      "enabled": true
+    },
+    "skill-split-work-package": {
+      "enabled": true
+    },
+    "skill-progress-tracker": {
+      "enabled": true
+    },
+    "skill-team-cleanup": {
+      "enabled": true
+    },
+    "skill-human-checkpoint": {
+      "enabled": true
+    },
+    "skill-role-manager": {
+      "enabled": true
+    },
+    "skill-checklist": {
+      "enabled": true
+    },
+    "skill-completion-report": {
+      "enabled": true
+    },
+    "skill-experience-logger": {
+      "enabled": true
+    },
+    "skill-agent-dispatcher": {
+      "enabled": true
+    },
+    "skill-workflow-orchestrator": {
+      "enabled": true
+    },
+    "skill-agentic-loop": {
+      "enabled": true
+    },
+    "skill-doukui-sync": {
+      "enabled": true
+    },
+    "skill-doukui-plan": {
+      "enabled": true
+    },
+    "skill-task-archive": {
+      "enabled": true
+    }
+  }
+}

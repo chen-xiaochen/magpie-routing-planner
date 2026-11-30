@@ -1,0 +1,46 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "matcher": "startup|clear|compact",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"D:/software_dev/Front/nvm/v22.20.0/node_global/node_modules/doukui/plugins/core/hook-session-start/index.js\""
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "Edit|Write",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"D:/software_dev/Front/nvm/v22.20.0/node_global/node_modules/doukui/plugins/core/hook-skill-gate/index.js\" --pre-tool"
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Skill",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"D:/software_dev/Front/nvm/v22.20.0/node_global/node_modules/doukui/plugins/core/hook-skill-gate/index.js\" --post-skill"
+          }
+        ]
+      },
+      {
+        "matcher": "ExitPlanMode",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"D:/software_dev/Front/nvm/v22.20.0/node_global/node_modules/doukui/plugins/core/hook-skill-gate/index.js\" --post-plan-exit"
+          }
+        ]
+      }
+    ]
+  }
+}
