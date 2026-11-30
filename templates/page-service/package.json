@@ -1,0 +1,16 @@
+{
+  "name": "template-page-service",
+  "version": "0.1.0",
+  "description": "magpie page plugin template whose page talks to a local service the host part runs",
+  "type": "module",
+  "main": "./index.mjs",
+  "license": "MIT",
+  "magpie": {
+    "page": {
+      "title": "Page service",
+      "file": "page/index.html",
+      "titles": { "zh": "页面服务" },
+      "service": { "port": 3487, "option": "port" }
+    }
+  }
+}

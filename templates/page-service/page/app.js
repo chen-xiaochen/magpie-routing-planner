@@ -1,0 +1,17 @@
+// 插件页到本地服务唯一的通道是把 frame 导航过去：页面的 CSP 写死 connect-src 'none'
+// （internal/gui/pluginpage.go 的 pagePolicy），fetch、WebSocket、iframe 全被拦，
+// bridge 自己也是靠 postMessage 让父窗口代跑的。点按钮跳到服务，服务给的页面再 fetch。
+// 服务地址：经 magpie web 在浏览器里打开时 magpie.service 是经 magpie 代理的地址；
+// App 窗口里是空串，回落到本地端口。
+// 经典脚本（不是 module）：沙箱里 origin 是 null，module 会被 CORS 拒；顶层 await 也不能用。
+// PORT 和 package.json 里 magpie.page.service.port 一致：页面读不到 package.json，改端口时两处一起改。
+const PORT = 3487
+
+;(async () => {
+  await magpie.ready
+  const opts = (await magpie.options.get().catch(() => ({}))) ?? {}
+  const service = magpie.service || `http://127.0.0.1:${Number(opts.port) > 0 ? opts.port : PORT}`
+  document.getElementById("hello").onclick = () => {
+    location.href = service
+  }
+})()

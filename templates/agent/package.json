@@ -1,0 +1,7 @@
+{
+  "name": "template-agent",
+  "version": "0.1.0",
+  "description": "magpie agent plugin template",
+  "license": "MIT",
+  "magpie": { "agent": "./template.agent.js" }
+}

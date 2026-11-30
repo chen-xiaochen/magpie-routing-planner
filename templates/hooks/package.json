@@ -1,0 +1,8 @@
+{
+  "name": "template-hooks",
+  "version": "0.1.0",
+  "description": "magpie gateway request hooks template",
+  "type": "module",
+  "license": "MIT",
+  "magpie": { "hooks": "./hooks.js" }
+}

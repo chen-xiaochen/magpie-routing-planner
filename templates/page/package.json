@@ -1,0 +1,14 @@
+{
+  "name": "template-page",
+  "version": "0.1.0",
+  "description": "magpie page plugin template",
+  "license": "MIT",
+  "magpie": {
+    "page": {
+      "title": "Usage glance",
+      "file": "page/index.html",
+      "titles": { "zh": "用量速览" }
+    },
+    "permissions": ["usage:summary"]
+  }
+}

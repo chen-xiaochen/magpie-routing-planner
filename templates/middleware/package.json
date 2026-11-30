@@ -1,0 +1,10 @@
+{
+  "name": "template-middleware",
+  "version": "0.1.0",
+  "description": "magpie gateway middleware template",
+  "license": "MIT",
+  "magpie": {
+    "middleware": "./template.middleware.js",
+    "options": { "mapping": { "fast": "deepseek/deepseek-chat" }, "blocked": [] }
+  }
+}

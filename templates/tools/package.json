@@ -1,0 +1,9 @@
+{
+  "name": "template-tools",
+  "version": "0.1.0",
+  "description": "magpie tools plugin template",
+  "type": "module",
+  "main": "./index.mjs",
+  "files": ["index.mjs"],
+  "license": "MIT"
+}
