@@ -4,7 +4,7 @@ magpie 插件：用规划模型重排路由组的规则。读分组现状和真�
 
 ## 打开页面
 
-magpie App → 侧边栏「插件」组 → 「路由规则规划」。页面会跳到插件本地服务页（`http://127.0.0.1:3488`）。
+magpie App → 侧边栏「插件」组 → 「路由规则规划」。页面会跳到插件本地服务页（`http://127.0.0.1:3990`）。
 
 ## 开始规划
 
@@ -32,8 +32,8 @@ magpie tool routing-planner_plan_rules --group <分组>
 页面上拉一次就记住（存在插件 settings 里）；或直接调服务：
 
 ```
-TOKEN=$(curl -s http://127.0.0.1:3488/ | grep -o '__TOKEN__ = "[0-9a-f]*"' | grep -o '[0-9a-f]\{16,\}')
-curl -X PUT http://127.0.0.1:3488/settings -H "authorization: Bearer $TOKEN" \
+TOKEN=$(curl -s http://127.0.0.1:3990/ | grep -o '__TOKEN__ = "[0-9a-f]*"' | grep -o '[0-9a-f]\{16,\}')
+curl -X PUT http://127.0.0.1:3990/settings -H "authorization: Bearer $TOKEN" \
   -H "content-type: application/json" -d '{"planner":"<模型id>"}'
 ```
 

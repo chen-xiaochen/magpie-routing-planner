@@ -5,7 +5,7 @@
 // App 窗口里是空串，回落到本地端口。
 // 经典脚本（不是 module）：沙箱里 origin 是 null，module 会被 CORS 拒；顶层 await 也不能用。
 // PORT 和 package.json 里 magpie.page.service.port 一致：页面读不到 package.json，改端口时两处一起改。
-const PORT = 3487
+const PORT = 3990
 
 ;(async () => {
   const ready = await magpie.ready

@@ -10,7 +10,7 @@
       "title": "Routing planner",
       "file": "page/index.html",
       "titles": { "zh": "路由规则规划" },
-      "service": { "port": 3488, "option": "port" }
+      "service": { "port": 3990, "option": "port" }
     }
   }
 }
