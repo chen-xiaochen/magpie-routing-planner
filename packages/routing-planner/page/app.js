@@ -1,6 +1,6 @@
 // 插件页到本地服务唯一的通道是把 frame 导航过去：页面的 CSP 写死 connect-src 'none'
 // （internal/gui/pluginpage.go 的 pagePolicy），fetch、WebSocket、iframe 全被拦，
-// bridge 自己也是靠 postMessage 让父窗口代跑的。点按钮跳到服务，服务给的页面再 fetch。
+// bridge 自己也是靠 postMessage 让父窗口代跑的。进来后自动跳到服务页，服务给的页面再 fetch。
 // 服务地址：经 magpie web 在浏览器里打开时 magpie.service 是经 magpie 代理的地址；
 // App 窗口里是空串，回落到本地端口。
 // 经典脚本（不是 module）：沙箱里 origin 是 null，module 会被 CORS 拒；顶层 await 也不能用。
@@ -11,9 +11,10 @@ const PORT = 3990
   const ready = await magpie.ready
   const opts = (await magpie.options.get().catch(() => ({}))) ?? {}
   const service = magpie.service || `http://127.0.0.1:${Number(opts.port) > 0 ? opts.port : PORT}`
-  document.getElementById("hello").onclick = () => {
-    // 服务页拿不到 --magpie-* 变量，主题靠 URL 参数传过去（resolved 里有 dark）；服务页自己还有系统偏好兜底。
-    const theme = ready?.dark ? "dark" : "light"
-    location.href = `${service}?theme=${theme}`
+  // 服务页拿不到 --magpie-* 变量，主题靠 URL 参数传过去（resolved 里有 dark）；服务页自己还有系统偏好兜底。
+  const go = () => {
+    location.href = `${service}?theme=${ready?.dark ? "dark" : "light"}`
   }
+  document.getElementById("open").onclick = go
+  setTimeout(go, 300)
 })()
