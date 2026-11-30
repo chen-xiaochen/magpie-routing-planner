@@ -1,0 +1,16 @@
+{
+  "name": "routing-planner",
+  "version": "0.1.0",
+  "description": "用规划模型重排 magpie 路由组的规则：读分组现状和真实用量，页面一键生成并写回，写回前自动备份",
+  "type": "module",
+  "main": "./index.mjs",
+  "license": "MIT",
+  "magpie": {
+    "page": {
+      "title": "Routing planner",
+      "file": "page/index.html",
+      "titles": { "zh": "路由规则规划" },
+      "service": { "port": 3488, "option": "port" }
+    }
+  }
+}

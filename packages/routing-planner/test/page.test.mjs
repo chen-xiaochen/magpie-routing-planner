@@ -1,0 +1,70 @@
+// [unit] 页面静态检查：插件入口页 index.html 只引外部脚本、没有内联脚本；
+// page/app.js 取服务地址时先看 magpie.service、导航 URL 带主题参数。
+// 服务页 GET / 含令牌注入和界面要素；/ui.js、/ui.css 能取到，路径穿越被挡。
+import { test } from "node:test"
+import assert from "node:assert/strict"
+import { readFile } from "node:fs/promises"
+import { startService } from "../src/service.js"
+
+const TOKEN = "tok456"
+
+const start = async () => {
+  const { server, port } = await startService({ port: 0, directory: "fake-config-dir", deps: {}, token: TOKEN })
+  return { server, base: `http://127.0.0.1:${port}` }
+}
+
+const stop = (server) => {
+  server.closeIdleConnections?.()
+  server.close()
+}
+
+test("入口页只引外部脚本，没有内联脚本", async () => {
+  const html = await readFile(new URL("../page/index.html", import.meta.url), "utf8")
+  const scripts = [...html.matchAll(/<script\b[^>]*>/gi)]
+  assert.ok(scripts.length >= 2, "入口页要引 bridge 和 app.js")
+  for (const [tag] of scripts) assert.match(tag, /\ssrc=/i, "script 必须是外链")
+  const rest = html.replace(/<script\b[^>]*>\s*<\/script>/gi, "")
+  assert.ok(!rest.toLowerCase().includes("<script"), "去掉外链脚本后不应再有 script 标签（即没有内联脚本）")
+})
+
+test("page/app.js 取服务地址先看 magpie.service，导航 URL 带主题参数", async () => {
+  const app = await readFile(new URL("../page/app.js", import.meta.url), "utf8")
+  assert.match(app, /magpie\.service\s*\|\|/, "服务地址先取 magpie.service 再回落本地端口")
+  assert.match(app, /theme=/, "导航 URL 带 ?theme=")
+})
+
+test("服务页含令牌注入和界面要素；/ui.js、/ui.css 可取，路径穿越被挡", async () => {
+  const { server, base } = await start()
+  try {
+    const html = await (await fetch(base + "/")).text()
+    assert.ok(html.includes(`window.__TOKEN__ = "${TOKEN}"`), "令牌内嵌进页面")
+    for (const id of ["group", "planner", "request", "plan", "busy", "notes", "note-add", "notes-save", "status", "result", "rules-body", "diff", "plan-notes", "backup", "undo"]) {
+      assert.ok(html.includes(`id="${id}"`), `界面要有 ${id}`)
+    }
+    assert.ok(html.includes('href="ui.css"'), "样式走外部文件（相对路径，代理子路径下也能落对）")
+    assert.ok(html.includes('src="ui.js"'), "脚本走外部文件（相对路径）")
+
+    const js = await fetch(base + "/ui.js")
+    assert.equal(js.status, 200)
+    assert.match(js.headers.get("content-type") || "", /javascript/)
+    const jsText = await js.text()
+    assert.ok(jsText.includes("prefers-color-scheme"), "主题有系统偏好兜底")
+    assert.ok(jsText.includes("Bearer"), "写操作带令牌")
+    assert.ok(jsText.includes('fetch("state")'), "接口走相对路径（magpie web 代理子路径兼容）")
+    assert.ok(!/fetch\("\//.test(jsText), "没有绝对路径的 fetch")
+
+    const css = await fetch(base + "/ui.css")
+    assert.equal(css.status, 200)
+    assert.match(css.headers.get("content-type") || "", /text\/css/)
+    const cssText = await css.text()
+    assert.ok(cssText.includes('--bg:'), "css 有主题变量")
+    assert.ok(cssText.includes('data-theme="dark"'), "css 有暗色主题")
+
+    const dup = await fetch(base + "/ui/%2e%2e/src/service.js")
+    assert.equal(dup.status, 404, "编码的 ../ 穿越被挡")
+    const miss = await fetch(base + "/ui/nope.js")
+    assert.equal(miss.status, 404)
+  } finally {
+    stop(server)
+  }
+})

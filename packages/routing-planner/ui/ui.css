@@ -1,0 +1,113 @@
+/* 路由规则规划页面样式。服务页拿不到 magpie 的 --magpie-* 变量（bridge 只在插件页注入），
+   自定义一套变量，观感贴近 magpie：浅灰底、圆角卡片、小号正文。
+   主题由 ui.js 按 URL 参数（插件入口页传 magpie 的主题）+ 系统偏好写在 <html data-theme> 上。 */
+:root {
+  color-scheme: light;
+  --bg: #f2f2f0;
+  --card: #ffffff;
+  --text: #24292f;
+  --muted: #70767f;
+  --line: #e3e3df;
+  --accent: #2f6fed;
+  --accent-text: #ffffff;
+  --ok: #1a7f37;
+  --err: #cf222e;
+  --code-bg: #f4f4f2;
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #17191e;
+  --card: #20242b;
+  --text: #e4e6e9;
+  --muted: #9aa0a8;
+  --line: #32363e;
+  --accent: #6aa1f8;
+  --accent-text: #10131a;
+  --ok: #3fb950;
+  --err: #f85149;
+  --code-bg: #2a2e36;
+}
+* { box-sizing: border-box }
+body {
+  margin: 0 auto;
+  max-width: 720px;
+  padding: 20px 16px 40px;
+  background: var(--bg);
+  color: var(--text);
+  font: 14px/1.6 "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
+}
+h1 { font-size: 18px; margin: 4px 0 16px }
+h2 { font-size: 14px; margin: 16px 0 8px }
+.card {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 16px;
+  margin-bottom: 16px;
+}
+.row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap }
+label { color: var(--muted) }
+select, textarea, input {
+  background: var(--bg);
+  color: var(--text);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 6px 10px;
+  font: inherit;
+}
+select { min-width: 200px }
+textarea { flex: 1; width: 100%; margin-top: 8px; resize: vertical }
+.note-add input { flex: 1; min-width: 140px }
+button {
+  background: var(--accent);
+  color: var(--accent-text);
+  border: 0;
+  border-radius: 8px;
+  padding: 6px 14px;
+  font: inherit;
+  cursor: pointer;
+}
+button:disabled { opacity: 0.5; cursor: default }
+.note-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--line);
+}
+.note-row:last-child { border-bottom: 0 }
+.note-row span { flex: 1; overflow-wrap: anywhere }
+.note-row button { background: none; color: var(--err); padding: 2px 6px }
+code {
+  background: var(--code-bg);
+  border-radius: 4px;
+  padding: 1px 5px;
+  font: 12px/1.5 Consolas, monospace;
+  overflow-wrap: anywhere;
+}
+table { width: 100%; border-collapse: collapse }
+th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); vertical-align: top }
+th { color: var(--muted); font-weight: normal }
+#status {
+  border-radius: 10px;
+  padding: 10px 14px;
+  margin-bottom: 16px;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+#status.err { background: var(--card); border: 1px solid var(--err); color: var(--err) }
+#status.ok { background: var(--card); border: 1px solid var(--ok); color: var(--ok) }
+#hint { color: var(--err); margin: 10px 0 0 }
+.backup { flex: 1; margin: 0; overflow-wrap: anywhere }
+.backup-row { margin-top: 16px }
+.muted { color: var(--muted) }
+.spinner {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  border: 2px solid var(--line);
+  border-top-color: var(--accent);
+  animation: spin 0.8s linear infinite;
+}
+@keyframes spin { to { transform: rotate(360deg) } }
+@media (prefers-reduced-motion: reduce) { .spinner { animation-duration: 2.4s } }
