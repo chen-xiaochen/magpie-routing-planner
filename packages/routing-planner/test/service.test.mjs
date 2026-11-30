@@ -233,3 +233,14 @@ test("formatPlanResult：成功列规则和备份，validate 失败列错误清�
   const timeout = formatPlanResult({ ok: false, stage: "timeout", reason: "规划模型没回完" })
   assert.ok(timeout.includes("规划模型没回完"))
 })
+
+test("GET /settings 返回设置（读操作，不要令牌）", async () => {
+  const { server, base } = await start()
+  try {
+    const res = await fetch(`${base}/settings`)
+    assert.equal(res.status, 200)
+    assert.deepEqual(await res.json(), { planner: "zcode/GLM-5.3-Flash-Trial", notes: [] })
+  } finally {
+    stop(server)
+  }
+})

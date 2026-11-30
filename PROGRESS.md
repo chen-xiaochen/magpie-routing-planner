@@ -41,13 +41,15 @@
 
 ## 发现与遗留（已交付可用，建议后续处理）
 
-- **排除性备注不强制生效**（WP-6 retry 实测）：备注写「GLM-5.4 不要放进其他规则的替补」，提示词三处明示，规划模型（GLM-5.3-Flash:low）仍把它放进了规则 2 的替补——说的和做的不一致。建议根治：备注加结构化字段（如 `noFallback: true`），`validatePlan` 硬校验「声明不进替补的模型不得出现在任何 more 里」，不合法打回重排。当前纯文本备注靠模型自觉。
-- **疑似显示 bug 待核**：工具输出把 tokens 规则渲染成「长度≤1024」，而 magpie 的语义是「tokens ≥ 阈值才触发」（≥1024），方向相反；单看这一条「简单快问快答」的规则像是配反了，值得单独核一次 `tool.js` 的 fmtRule。
-- **默认规划模型在工具路径必然超时**：`settings.js` 的默认值 `zcode/GLM-5.3-Flash-Trial` 不带 `:low` 后缀会开高强度思考，35 秒预算内回不完；带 `:low` 后缀 5-13 秒完成。且 Trial 的额度已在 ZCode 侧用完（HTTP 400 no active limited quota）。本机 settings 现为 `zcode/GLM-5.3-Flash:low`（Lead 决定，验证后保留）。建议把默认值改成可用的模型。
+> 2026-11-30 遗留清理：以下三项已修复（默认规划模型、备注硬校验、tokens 方向在 41c1573 里；GET /settings 与 try.mjs 顶层命令在后续 commit）。剩余的都不阻塞使用。
+
+- ~~排除性备注不强制生效~~ 已修：备注支持勾「不进替补」（`noFallback: true`），`validatePlan` 硬校验拒绝违规规划，UI 有复选框（测试覆盖）。
+- ~~tokens 显示方向疑似反了~~ 已修：`fmtRule` 改为「长度≥」。
+- ~~默认规划模型不可用~~ 已修：默认值改 `zcode/GLM-5.3-Flash:low`（带思考强度后缀，实测 5-13 秒完成）。
+- ~~`GET /settings` 未实现~~ 已修：返回设置（读操作，无需令牌）。
+- ~~`scripts/try.mjs` 不透传顶层 `group` 命令~~ 已修：`groups`、`group` 加入透传列表，沙箱建/列/删分组实测通过。
 - `magpie tool` 只认全名 `routing-planner_plan_rules`；README 已按全名写。
 - 规划调用的用量记在 agent `Bun` 名下。
-- `GET /settings` 未实现（设置随 `GET /state` 一起给；`PUT /settings` 正常）。
-- `scripts/try.mjs` 不透传顶层 `group` 命令（沙箱里建分组要直接带沙箱环境变量跑 magpie）。
 - Windows Git Bash 的 curl `-d` 传中文会变 GBK 乱码；插件走 fetch + JSON.stringify 不受影响。
 - Doukui 门控：只有用 Skill 工具调受门控的 skill 才上锁，斜杠命令不上锁；问题报告见 `docs/reports/2026-11-30-doukui-skill-gate-plan-mode-deadlock.md`。
 

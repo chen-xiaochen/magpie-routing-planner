@@ -6,7 +6,7 @@
 //   node scripts/try.mjs <插件目录> provider test <id>       发一个最小请求
 //   node scripts/try.mjs <插件目录> web --addr 127.0.0.1:3431 --no-open   沙箱里的 App 窗口，开在浏览器里
 // 目录后的参数原样透传给 magpie（--expect 是脚本自己的，不透传）：没给跑 magpie plugin；
-// provider、models、quota、web 是 magpie 的顶层命令，其余接在 magpie plugin 后面。
+// provider、models、quota、groups、group、web 是 magpie 的顶层命令，其余接在 magpie plugin 后面。
 // 想从头来过：删掉 .sandbox/<插件目录名>。MAGPIE 是 magpie 可执行文件，默认取 PATH 上的。
 // 改自 magpie-community/plugins 的 scripts/try.sh（MIT）。
 import { spawnSync } from "node:child_process"
@@ -86,6 +86,6 @@ if (!existsSync(added)) {
   writeFileSync(added, "")
 }
 
-const TOP = new Set(["provider", "models", "quota", "web"])
+const TOP = new Set(["provider", "models", "quota", "groups", "group", "web"])
 const cmd = args.length === 0 ? ["plugin"] : TOP.has(args[0]) ? args : ["plugin", ...args]
 process.exit(run(cmd))

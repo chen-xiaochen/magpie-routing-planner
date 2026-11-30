@@ -124,6 +124,9 @@ export async function handle(method, pathname, headers, rawBody, { token, direct
     if (file) return file
     return json(404, { error: "not found" })
   }
+  if (method === "GET" && pathname === "/settings") {
+    return json(200, await deps.readSettings(directory))
+  }
   if (method === "GET" && pathname === "/state") {
     // groups 和 models 拉不到就给空列表，设置总能读出来；state 不含令牌
     const [groups, models, settings] = await Promise.all([
