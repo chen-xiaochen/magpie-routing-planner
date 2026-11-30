@@ -1,9 +1,10 @@
-// 工具 plan_rules：agent 调的入口，和服务层（页面路径）走同一个 runPlan。
+// 工具 plan_rules：agent 调的入口。默认只出方案（和服务层的页面路径走同一个 runPlan），
+// 带 apply 才把该分组的待确认方案写回（applyProposal）——agent 得先把方案给用户看，用户点头再写。
 // magpie 给工具 55 秒硬上限，超时直接报错，所以 deadlineMs 50000、规划模型最多 35000。
 // args 用 JSON Schema（零依赖，不引 zod），magpie 会按它校验入参再调 execute。
-import { runPlan } from "./plan.js"
+import { runPlan, applyProposal } from "./plan.js"
 
-// 规则一行：条件 → 主模型 → 替补。条件取规划字段里可读的部分。
+// 规则一行：条件 → 主模型 → 替补。条件取规划字段里可读的部分。tokens 的语义是「请求长度达到这个数才命中」。
 const fmtRule = (r) => {
   const cond = []
   if (r.intent) cond.push(`意图「${r.intent}」`)
@@ -15,50 +16,79 @@ const fmtRule = (r) => {
   return (cond.length ? `${cond.join("，")} → ` : "") + target
 }
 
-// runPlan 的结果 → 给 agent 看的文本。失败时说明原因（validate/timeout/verify 各有话术）。
-export const formatPlanResult = (r) => {
+const failText = (r) => {
   if (!r?.ok) {
     if (r?.stage === "validate") {
-      return `规划没通过校验，什么都没写，分组保持原样：\n${(r.errors || []).map((e) => `- ${e}`).join("\n")}`
+      return `${r.stale ? "方案已失效，" : "规划没通过校验，"}什么都没写，分组保持原样：\n${(r.errors || []).map((e) => `- ${e}`).join("\n")}`
     }
-    return `规划失败（${r?.stage || "未知"}）：${r?.reason || "没有返回原因"}`
+    const what = r?.stage === "apply" ? "应用失败" : r?.stage === "verify" ? "写回失败" : "规划失败"
+    return `${what}（${r?.stage || "未知"}）：${r?.reason || "没有返回原因"}`
   }
+  return null
+}
+
+const rulesText = (r) => [
+  `规则 ${r.rules.length} 条（手写保留的 ${r.retainedCount ?? 0} 条在前）：`,
+  ...r.rules.map((x) => `- ${fmtRule(x)}`),
+  "",
+  `和上一版的差别：${r.diff?.length ? `\n${r.diff.map((d) => `- ${d}`).join("\n")}` : "无"}`,
+]
+
+// runPlan 的结果（方案，还没写回）→ 给 agent 看的文本。
+export const formatPlanResult = (r) => {
+  const fail = failText(r)
+  if (fail) return fail
   const lines = [
-    `已写回分组规则（规划模型 ${r.planner}）。`,
+    `方案已生成，还没写回分组（等确认）。规划模型 ${r.planner}。`,
     "",
-    `新规则 ${r.rules.length} 条：`,
-    ...r.rules.map((x) => `- ${fmtRule(x)}`),
+    ...rulesText(r),
     "",
-    r.diff.length ? `和上一版的差别：\n${r.diff.map((d) => `- ${d}`).join("\n")}` : "和上一版的差别：无",
-    "",
-    `备份：${r.backupPath}`,
-    "恢复上一版：页面上点「恢复上一版」，或把备份文件的内容经 magpie group import - --over <分组> 导回去。",
+    "把方案给用户看。用户同意后写回：",
+    `magpie tool routing-planner_plan_rules --group ${r.group ?? "<分组>"} --apply`,
+    "不满意就带着需求再规划一次（--request），新方案会覆盖这份。",
   ]
   if (r.notes?.length) lines.push("", "规划模型说明：", ...r.notes.map((n) => `- ${n}`))
   return lines.join("\n")
 }
 
+// applyProposal 的结果 → 给 agent 看的文本。
+export const formatApplyResult = (r) => {
+  const fail = failText(r)
+  if (fail) return fail
+  return [
+    `已写回分组规则（规划模型 ${r.planner}）。`,
+    "",
+    ...rulesText(r),
+    "",
+    `备份：${r.backupPath}`,
+    "恢复上一版：页面上点「恢复上一版」，或把备份文件的内容经 magpie group import - --over <分组> 导回去。",
+  ].join("\n")
+}
+
 export const buildTool = () => ({
   description:
-    "用规划模型重排 magpie 路由组的规则：读分组现状和真实用量数据，生成新的意图/压缩/长度/带图规则并写回，写回前自动备份。不合法或超时就什么都不写，分组保持原样。",
+    "用规划模型重排 magpie 路由组的规则：读分组现状和真实用量数据，生成意图/压缩/长度/带图规则。默认只出方案、不写回，把方案给用户看；用户同意后带 apply 再调一次才写回，写回前自动备份。",
   args: {
     type: "object",
     properties: {
       group: { type: "string", description: "分组 id，magpie groups 输出里 group/<id> 的 <id>" },
       request: { type: "string", description: "对规则的需求，一句话，可省略" },
       planner: { type: "string", description: "规划模型 id，可省略，默认用设置里的" },
+      apply: { type: "boolean", description: "true：把该分组待确认的方案写回（用户看过方案并同意之后才用）" },
     },
     required: ["group"],
   },
-  execute: async (args, ctx) =>
-    formatPlanResult(
-      await runPlan({
-        group: args.group,
-        request: typeof args.request === "string" ? args.request : "",
-        planner: typeof args.planner === "string" && args.planner !== "" ? args.planner : undefined,
-        directory: ctx.directory,
-        deadlineMs: 50000,
-        plannerMaxMs: 35000,
-      }),
-    ),
+  execute: async (args, ctx) => {
+    const directory = ctx.directory
+    if (args.apply === true) return formatApplyResult(await applyProposal({ group: args.group, directory }))
+    const r = await runPlan({
+      group: args.group,
+      request: typeof args.request === "string" ? args.request : "",
+      planner: typeof args.planner === "string" && args.planner !== "" ? args.planner : undefined,
+      directory,
+      deadlineMs: 50000,
+      plannerMaxMs: 35000,
+    })
+    return formatPlanResult({ ...r, group: args.group })
+  },
 })

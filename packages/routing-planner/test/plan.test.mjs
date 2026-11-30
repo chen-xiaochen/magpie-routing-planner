@@ -1,13 +1,15 @@
-// [unit] 流程：非法内容不写、写回前超时不写、复核不一致恢复备份、合法结果按「保留在前、规划在后」写回。
-// 规划模型、magpie 命令全用假实现，不碰真实 magpie 和真实文件系统（备份/设置另有 apply/settings 测试）。
+// [unit] 流程：runPlan 只出方案（校验不过带问题清单重试一次、方案落盘），applyProposal 才写回
+// （重新校验 → 备份 → 导入 → 复核，复核不一致恢复备份）。规划模型、magpie 命令全用假实现，
+// 不碰真实 magpie 和真实文件系统（备份/设置另有 apply/settings 测试）。
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { runPlan } from "../src/plan.js"
+import { runPlan, applyProposal, previewPending, plannerWithLow } from "../src/plan.js"
 import { buildMembersTable } from "../src/collect.js"
 import { groupDoc, usage, models, quotas } from "./fixtures.mjs"
 
 const GROUP = "zcodegroup"
-const PLANNER_DEFAULT = "zcode/GLM-5.3-Flash-Trial"
+const PLANNER_DEFAULT = "zcode/GLM-5.3-Flash" // 夹具里它有 low 档，规划请求会自动补成 :low
+const PLANNER_LOW = "zcode/GLM-5.3-Flash:low"
 const GOOD_PLAN = {
   classifier: "group/free",
   rules: [
@@ -26,16 +28,17 @@ const makeCtx = () => ({
   members: buildMembersTable({ groupDoc, usage, models, quotas }),
 })
 
-// 假 magpie 命令：groups 给分组记号；share 按当前状态回；import 记录并更新状态。
+// 假 magpie 命令：groups 给分组记号；share 按当前状态回；import 记录并更新状态（可设 importError 模拟拒收）。
 function fakeMagpie({ exported = JSON.stringify(groupDoc), afterImport = null } = {}) {
   const calls = []
-  const state = { exported }
+  const state = { exported, afterImport, importError: null }
   const run = async (args, opts = {}) => {
     calls.push({ args, input: opts.input })
     if (args[0] === "groups") return "free\n  group/free  2 models\n  group/zz  1 model\n"
     if (args[0] === "group" && args[1] === "share") return state.exported
     if (args[0] === "group" && args[1] === "import") {
-      state.exported = afterImport ? afterImport() : opts.input
+      if (state.importError) throw new Error(state.importError)
+      state.exported = state.afterImport ? state.afterImport(JSON.parse(opts.input)) : opts.input
       return ""
     }
     throw new Error(`假 magpie 不认识：${args.join(" ")}`)
@@ -43,9 +46,10 @@ function fakeMagpie({ exported = JSON.stringify(groupDoc), afterImport = null } 
   return { run, calls, state }
 }
 
-function makeDeps({ content, exported, afterImport, now } = {}) {
+function makeDeps({ content, exported, afterImport } = {}) {
   const mag = fakeMagpie({ exported, afterImport })
   const chat = []
+  const pending = new Map()
   const deps = {
     runMagpie: mag.run,
     loadContext: async () => makeCtx(),
@@ -59,70 +63,85 @@ function makeDeps({ content, exported, afterImport, now } = {}) {
       mag.calls.push({ args: ["__saveBackup"], doc })
       return "C:/fake/backup.json"
     },
+    savePending: async (_dir, g, p) => {
+      pending.set(g, p)
+      return "C:/fake/pending.json"
+    },
+    readPending: async (_dir, g) => pending.get(g) ?? null,
+    clearPending: async (_dir, g) => pending.delete(g),
     latestBackup: async () => null,
   }
-  if (now) deps.now = now
-  return { deps, mag, chat }
+  return { deps, mag, chat, pending }
 }
 
 const importsOf = (mag) => mag.calls.filter((c) => c.args[1] === "import")
 
-test("规划合法：备份 → 写回（保留规则在前、规划规则在后、classifier 换新、其余字段原样）→ 复核过", async () => {
-  const { deps, mag, chat } = makeDeps({ content: JSON.stringify(GOOD_PLAN) })
-  const r = await runPlan({ group: GROUP, directory: "C:/x", deadlineMs: 50000, planner: "zcode/GLM-5.4", deps })
+// ——— runPlan：只出方案 ———
+
+test("出方案：不写回、方案落盘待确认；规则是合并后的完整列表（手写保留在前），规划模型自动补 low", async () => {
+  const { deps, mag, chat, pending } = makeDeps({ content: JSON.stringify(GOOD_PLAN) })
+  const r = await runPlan({ group: GROUP, directory: "C:/x", deadlineMs: 50000, deps })
   assert.equal(r.ok, true)
-  assert.equal(r.applied, true)
-  assert.equal(r.planner, "zcode/GLM-5.4")
-  assert.equal(r.backupPath, "C:/fake/backup.json")
+  assert.equal(r.applied, false)
+  assert.equal(importsOf(mag).length, 0, "出方案不写回")
+  assert.ok(!mag.calls.some((c) => c.args[0] === "__saveBackup"), "出方案不备份")
+  // 方案落盘：待确认的是规划规则本身
+  assert.equal(pending.get(GROUP).rules.length, 2)
+  assert.deepEqual(pending.get(GROUP).rules, GOOD_PLAN.rules)
+  assert.equal(pending.get(GROUP).classifier, "group/free")
+  assert.equal(pending.get(GROUP).planner, PLANNER_LOW)
+  assert.ok(pending.get(GROUP).savedAt)
+  // 给页面的是合并后的完整规则：保留规则 1 条在前，规划规则 2 条在后
+  assert.equal(r.rules.length, 3)
+  assert.equal(r.retainedCount, 1)
+  assert.deepEqual(r.rules[0], groupDoc.group.rules[0])
+  assert.deepEqual(r.rules[1], GOOD_PLAN.rules[0])
+  assert.deepEqual(r.rules[2], GOOD_PLAN.rules[1])
   assert.deepEqual(r.notes, GOOD_PLAN.notes)
-  // 规划模型拿到的预算 = deadline - 10 秒写回保留，封顶 plannerMaxMs
-  assert.equal(chat[0].model, "zcode/GLM-5.4")
-  assert.ok(chat[0].timeoutMs <= 40000 && chat[0].timeoutMs > 30000) // deadline - 10 秒写回保留（真实时钟有毫秒抖动）
-  // 备份的是写回前的分组文档
-  const saved = mag.calls.find((c) => c.args[0] === "__saveBackup")
-  assert.deepEqual(saved.doc, groupDoc)
-  // 写回内容
-  const imp = importsOf(mag)
-  assert.equal(imp.length, 1)
-  assert.deepEqual(imp[0].args, ["group", "import", "-", "--over", GROUP])
-  const written = JSON.parse(imp[0].input)
-  assert.equal(written.group.rules.length, 3)
-  assert.deepEqual(written.group.rules[0], groupDoc.group.rules[0]) // 保留规则原样在前
-  assert.deepEqual(written.group.rules[1], GOOD_PLAN.rules[0])
-  assert.deepEqual(written.group.rules[2], GOOD_PLAN.rules[1])
-  assert.equal(written.group.classifier, "group/free")
-  // 成员、路由、note、classifierMore、intentSure、classifyPrompt 原样
-  for (const f of ["members", "routing", "note", "classifierMore", "intentSure", "classifyPrompt"]) {
-    assert.deepEqual(written.group[f], groupDoc.group[f], f)
-  }
-  // diff：第一条规划和夹具里现有规则逐字相同不算改动，只有意图规则一增一删
+  // 和现有规划规则比：第 1 条逐字相同不算改动，只有意图规则一增一删
   assert.equal(r.diff.length, 2)
   assert.ok(r.diff.some((s) => s.startsWith("新增")))
   assert.ok(r.diff.some((s) => s.startsWith("删除")))
+  // 规划模型：设置里是 zcode/GLM-5.3-Flash，模型有 low 档 → 请求用 :low；预算 = 剩余时间，封顶 plannerMaxMs
+  assert.equal(r.planner, PLANNER_LOW)
+  assert.equal(chat[0].model, PLANNER_LOW)
+  assert.ok(chat[0].timeoutMs <= 50000 && chat[0].timeoutMs > 45000)
 })
 
-test("规划模型回非法内容：重试一次仍非法，什么都不写", async () => {
-  const { deps, mag, chat } = makeDeps({ content: "我觉得用 GLM-5.4 就挺好，不用改规则。" })
+test("规划模型回非法内容：带问题清单重试一次仍非法，不出方案、什么都不写", async () => {
+  const { deps, mag, chat, pending } = makeDeps({ content: "我觉得用 GLM-5.4 就挺好，不用改规则。" })
   const r = await runPlan({ group: GROUP, directory: "C:/x", deadlineMs: 50000, deps })
   assert.equal(r.ok, false)
   assert.equal(r.stage, "validate")
   assert.ok(Array.isArray(r.errors) && r.errors.length > 0)
-  assert.equal(chat.length, 2) // 带问题清单重试了一次
+  assert.equal(chat.length, 2, "重试了一次")
   assert.ok(chat[1].messages.at(-1).content.includes("没通过校验"))
-  assert.equal(importsOf(mag).length, 0) // 什么都没写
+  assert.equal(pending.size, 0)
+  assert.equal(importsOf(mag).length, 0)
 })
 
-test("校验不过重试一次后合法：正常写回", async () => {
-  const { deps, mag, chat } = makeDeps({ content: ["先不回 JSON，说两句", JSON.stringify(GOOD_PLAN)] })
+test("校验不过重试一次后通过：出方案，不写回", async () => {
+  const { deps, mag, chat, pending } = makeDeps({ content: ["先不回 JSON，说两句", JSON.stringify(GOOD_PLAN)] })
   const r = await runPlan({ group: GROUP, directory: "C:/x", deadlineMs: 50000, deps })
   assert.equal(r.ok, true)
   assert.equal(chat.length, 2)
-  assert.equal(importsOf(mag).length, 1)
+  assert.equal(pending.size, 1)
+  assert.equal(importsOf(mag).length, 0)
 })
 
-test("一开始剩余时间就不够：直接超时，模型都没调", async () => {
+test("没有任何条件的规则被拦下，问题清单反馈给规划模型后重试通过", async () => {
+  const bad = { rules: [{ use: "zcode/GLM-5.3", more: ["zcode/GLM-5.3-Flash"] }], notes: [] }
+  const { deps, mag, chat } = makeDeps({ content: [JSON.stringify(bad), JSON.stringify(GOOD_PLAN)] })
+  const r = await runPlan({ group: GROUP, directory: "C:/x", deadlineMs: 50000, deps })
+  assert.equal(r.ok, true)
+  assert.equal(chat.length, 2)
+  assert.ok(chat[1].messages.at(-1).content.includes("没有任何条件"))
+  assert.equal(importsOf(mag).length, 0)
+})
+
+test("一开始剩余时间就不够一次规划：直接超时，模型都没调", async () => {
   const { deps, mag, chat } = makeDeps({ content: JSON.stringify(GOOD_PLAN) })
-  const r = await runPlan({ group: GROUP, directory: "C:/x", deadlineMs: 8000, deps })
+  const r = await runPlan({ group: GROUP, directory: "C:/x", deadlineMs: 3000, deps })
   assert.equal(r.ok, false)
   assert.equal(r.stage, "timeout")
   assert.ok(r.reason.includes(PLANNER_DEFAULT)) // 原因含规划模型名和等了多久
@@ -131,47 +150,31 @@ test("一开始剩余时间就不够：直接超时，模型都没调", async ()
   assert.equal(importsOf(mag).length, 0)
 })
 
-test("写回前剩余不足 10 秒：不进写回，什么都没写（时钟走假）", async () => {
-  let t = 0
-  const { deps, mag, chat } = makeDeps({ content: JSON.stringify(GOOD_PLAN), now: () => t })
-  deps.loadContext = async () => {
-    t = 1000 // 取数花 1 秒
-    return makeCtx()
-  }
-  const realChat = deps.chatCompletion
-  deps.chatCompletion = async (args) => {
-    t = 44000 // 规划模型把时间吃掉，规划完剩 6 秒
-    return realChat(args)
+test("规划模型超时抛错：按超时返回，不拿超时的调用去重试", async () => {
+  const { deps, mag, chat, pending } = makeDeps({})
+  deps.chatCompletion = async () => {
+    chat.push(1)
+    throw new Error("请求超时（40000ms）")
   }
   const r = await runPlan({ group: GROUP, directory: "C:/x", deadlineMs: 50000, deps })
   assert.equal(r.ok, false)
   assert.equal(r.stage, "timeout")
-  assert.ok(r.reason.includes("不足 10 秒"))
   assert.equal(chat.length, 1)
-  assert.equal(chat[0].timeoutMs, 39000) // min(剩余 49000 - 10000, 100000)
-  assert.equal(importsOf(mag).length, 0) // 什么都没写
+  assert.equal(pending.size, 0)
+  assert.equal(importsOf(mag).length, 0)
 })
 
-test("写回后复核不一致：恢复写回前的备份并报错", async () => {
-  const restored = []
-  const { deps, mag } = makeDeps({
-    content: JSON.stringify(GOOD_PLAN),
-    exported: JSON.stringify(groupDoc),
-    // magpie 收下之后导出的是另一个东西（模拟悄悄丢规则）
-    afterImport: () => JSON.stringify({ magpie: "routing-group", version: 1, group: { id: GROUP, rules: [] } }),
-  })
-  deps.restoreBackup = async (_dir, group, doc) => restored.push({ group, doc })
-  const r = await runPlan({ group: GROUP, directory: "C:/x", deadlineMs: 50000, deps })
-  assert.equal(r.ok, false)
-  assert.equal(r.stage, "verify")
-  assert.equal(r.restored, true)
-  assert.equal(importsOf(mag).length, 1) // 只写了一次，复核发现不一致
-  assert.deepEqual(restored[0].doc, groupDoc) // 恢复的是写回前的文档
-  assert.ok(r.reason.includes("恢复"))
-})
+test("读分组失败给结构化原因；成员不足两个：不调模型直接拒；planner 不传时用设置里的", async () => {
+  const { deps: deps0 } = makeDeps({ content: JSON.stringify(GOOD_PLAN) })
+  deps0.loadContext = async () => {
+    throw new Error("no group such")
+  }
+  const r0 = await runPlan({ group: "such", directory: "C:/x", deadlineMs: 50000, deps: deps0 })
+  assert.equal(r0.ok, false)
+  assert.equal(r0.stage, "plan")
+  assert.ok(r0.reason.includes("读分组 such 失败"))
 
-test("成员不足两个：不调模型直接拒；planner 不传时用设置里的", async () => {
-  const { deps, mag, chat } = makeDeps({ content: JSON.stringify(GOOD_PLAN) })
+  const { deps, chat } = makeDeps({ content: JSON.stringify(GOOD_PLAN) })
   deps.loadContext = async () => ({
     ...makeCtx(),
     groupDoc: { ...groupDoc, group: { ...groupDoc.group, members: ["zcode/GLM-5.3"] } },
@@ -186,21 +189,8 @@ test("成员不足两个：不调模型直接拒；planner 不传时用设置里
   const { deps: deps2, chat: chat2 } = makeDeps({ content: JSON.stringify(GOOD_PLAN) })
   const r2 = await runPlan({ group: GROUP, directory: "C:/x", deadlineMs: 50000, deps: deps2 })
   assert.equal(r2.ok, true)
-  assert.equal(chat2[0].model, PLANNER_DEFAULT)
-  assert.equal(r2.planner, PLANNER_DEFAULT)
-})
-
-test("规划模型超时抛错：按超时返回，什么都没写", async () => {
-  const { deps, mag, chat } = makeDeps({})
-  deps.chatCompletion = async () => {
-    chat.push(1)
-    throw new Error("请求超时（40000ms）")
-  }
-  const r = await runPlan({ group: GROUP, directory: "C:/x", deadlineMs: 50000, deps })
-  assert.equal(r.ok, false)
-  assert.equal(r.stage, "timeout")
-  assert.equal(chat.length, 1) // 没有拿超时的调用去重试
-  assert.equal(importsOf(mag).length, 0)
+  assert.equal(chat2[0].model, PLANNER_LOW)
+  assert.equal(r2.planner, PLANNER_LOW)
 })
 
 test("模型备注从设置进提示词；上一版备份的规则也进提示词", async () => {
@@ -224,24 +214,162 @@ test("备注 noFallback：模型被排进替补整份打回；当主模型带 us
     rules: [{ use: "zcode/GLM-5.3", more: ["zcode/GLM-5.3-Flash-Trial"], intent: "easy tasks: short answers" }],
     notes: ["Trial 进了替补"],
   }
-  const { deps, mag, chat } = makeDeps({ content: JSON.stringify(bad) })
+  const { deps } = makeDeps({ content: JSON.stringify(bad) })
   deps.readSettings = async () => ({ planner: PLANNER_DEFAULT, notes: NOFB_NOTES })
   const r = await runPlan({ group: GROUP, directory: "C:/x", deadlineMs: 50000, deps })
   assert.equal(r.ok, false)
   assert.equal(r.stage, "validate")
   assert.ok(r.errors.some((e) => e.includes("不进替补") && e.includes("zcode/GLM-5.3-Flash-Trial")))
-  assert.equal(importsOf(mag).length, 0) // 什么都没写
 
-  // 当主模型（use）并限 useEffort low：通过并写回
+  // 当主模型（use）并限 useEffort low：通过
   const good = {
     classifier: "group/free",
     rules: [{ use: "zcode/GLM-5.3-Flash-Trial", more: ["zcode/GLM-5.3"], useEffort: "low", intent: "easy tasks" }],
   }
-  const { deps: deps2, mag: mag2 } = makeDeps({ content: JSON.stringify(good) })
+  const { deps: deps2, pending } = makeDeps({ content: JSON.stringify(good) })
   deps2.readSettings = async () => ({ planner: PLANNER_DEFAULT, notes: NOFB_NOTES })
   const r2 = await runPlan({ group: GROUP, directory: "C:/x", deadlineMs: 50000, deps: deps2 })
   assert.equal(r2.ok, true)
-  const planned = r2.rules.find((x) => x.use === "zcode/GLM-5.3-Flash-Trial" && x.useEffort === "low")
-  assert.deepEqual(planned, good.rules[0])
-  assert.equal(importsOf(mag2).length, 1)
+  assert.deepEqual(pending.get(GROUP).rules, good.rules)
+})
+
+test("plannerWithLow：id 没带档位且模型有 low 档补 :low；已带档位或没有 low 档原样", () => {
+  assert.equal(plannerWithLow("zcode/GLM-5.3", models.data), "zcode/GLM-5.3:low")
+  assert.equal(plannerWithLow("zcode/GLM-5.4:high", models.data), "zcode/GLM-5.4:high", "已带档位不动")
+  assert.equal(plannerWithLow("group/free", models.data), "group/free", "没有 low 档不动")
+  assert.equal(plannerWithLow("nope/x", models.data), "nope/x", "不认识的模型不动")
+  assert.equal(plannerWithLow("a/b"), "a/b", "没有模型列表不动")
+})
+
+// ——— previewPending / applyProposal ———
+
+test("previewPending：按分组现状摆出落盘的方案；没有方案返回 null", async () => {
+  const { deps, mag, pending } = makeDeps({ content: JSON.stringify(GOOD_PLAN) })
+  assert.equal(await previewPending({ group: GROUP, directory: "C:/x", deps }), null)
+  await runPlan({ group: GROUP, directory: "C:/x", deadlineMs: 50000, deps })
+  const r = await previewPending({ group: GROUP, directory: "C:/x", deps })
+  assert.equal(r.ok, true)
+  assert.equal(r.applied, false)
+  assert.equal(r.rules.length, 3)
+  assert.equal(r.planner, PLANNER_LOW)
+  assert.equal(pending.size, 1, "只是摆出来，不清方案")
+  assert.equal(importsOf(mag).length, 0)
+})
+
+test("应用方案：备份 → 写回（保留规则在前、classifier 换新、其余字段原样）→ 复核过 → 清掉待确认方案", async () => {
+  const { deps, mag, pending } = makeDeps({ content: JSON.stringify(GOOD_PLAN) })
+  await runPlan({ group: GROUP, directory: "C:/x", deadlineMs: 50000, deps })
+  const r = await applyProposal({ group: GROUP, directory: "C:/x", deps })
+  assert.equal(r.ok, true)
+  assert.equal(r.applied, true)
+  assert.equal(r.backupPath, "C:/fake/backup.json")
+  assert.equal(pending.size, 0, "应用后待确认方案清掉")
+  assert.equal(r.rules.length, 3)
+  assert.equal(r.retainedCount, 1)
+  // 备份的是写回前的分组文档
+  const saved = mag.calls.find((c) => c.args[0] === "__saveBackup")
+  assert.deepEqual(saved.doc, groupDoc)
+  // 写回内容
+  const imp = importsOf(mag)
+  assert.equal(imp.length, 1)
+  assert.deepEqual(imp[0].args, ["group", "import", "-", "--over", GROUP])
+  const written = JSON.parse(imp[0].input)
+  assert.deepEqual(written.group.rules[0], groupDoc.group.rules[0]) // 保留规则原样在前
+  assert.deepEqual(written.group.rules[1], GOOD_PLAN.rules[0])
+  assert.deepEqual(written.group.rules[2], GOOD_PLAN.rules[1])
+  assert.equal(written.group.classifier, "group/free")
+  for (const f of ["members", "routing", "note", "classifierMore", "intentSure", "classifyPrompt"]) {
+    assert.deepEqual(written.group[f], groupDoc.group[f], f)
+  }
+})
+
+test("没有待确认方案：不写回，给出原因", async () => {
+  const { deps, mag } = makeDeps({})
+  const r = await applyProposal({ group: GROUP, directory: "C:/x", deps })
+  assert.equal(r.ok, false)
+  assert.equal(r.stage, "apply")
+  assert.ok(r.reason.includes("先规划一次"))
+  assert.equal(importsOf(mag).length, 0)
+})
+
+test("预览后分组变了（成员被移走）：方案失效，不写回并清掉", async () => {
+  const { deps, mag, pending } = makeDeps({ content: JSON.stringify(GOOD_PLAN) })
+  await runPlan({ group: GROUP, directory: "C:/x", deadlineMs: 50000, deps })
+  // 预览之后 Flash-Trial 被移出分组（magpie 会连带删掉指向它的规则）
+  const shrunk = structuredClone(groupDoc)
+  shrunk.group.members = shrunk.group.members.filter((m) => !m.includes("Flash-Trial"))
+  shrunk.group.rules = shrunk.group.rules.filter((x) => x.use !== "zcode/GLM-5.3-Flash-Trial")
+  mag.state.exported = JSON.stringify(shrunk)
+  deps.loadContext = async () => ({ ...makeCtx(), groupDoc: shrunk })
+  const r = await applyProposal({ group: GROUP, directory: "C:/x", deps })
+  assert.equal(r.ok, false)
+  assert.equal(r.stage, "validate")
+  assert.equal(r.stale, true)
+  assert.ok(r.reason.includes("已失效"))
+  assert.ok(r.errors.some((e) => e.includes("成员 id")))
+  assert.equal(pending.size, 0, "失效的方案清掉")
+  assert.equal(importsOf(mag).length, 0)
+  assert.ok(!mag.calls.some((c) => c.args[0] === "__saveBackup"))
+})
+
+test("magpie 拒收（导入报错）且分组没变：给结构化原因，不恢复、方案留着", async () => {
+  const { deps, mag, pending } = makeDeps({ content: JSON.stringify(GOOD_PLAN) })
+  await runPlan({ group: GROUP, directory: "C:/x", deadlineMs: 50000, deps })
+  mag.state.importError = "magpie: rule 8: it needs a condition"
+  const r = await applyProposal({ group: GROUP, directory: "C:/x", deps })
+  assert.equal(r.ok, false)
+  assert.equal(r.stage, "verify")
+  assert.ok(r.reason.includes("magpie 拒收这份方案，分组保持原样"))
+  assert.ok(r.reason.includes("it needs a condition"))
+  assert.equal(r.restored, undefined, "分组没变就不用恢复")
+  assert.equal(importsOf(mag).length, 1, "只试了那一次导入")
+  assert.equal(pending.size, 1, "方案留着给用户看")
+})
+
+test("写回后复核不一致：恢复写回前的备份并报错", async () => {
+  const { deps, mag } = makeDeps({
+    content: JSON.stringify(GOOD_PLAN),
+    // magpie 收下之后导出的是另一个东西（模拟悄悄丢规则）
+    afterImport: () => JSON.stringify({ magpie: "routing-group", version: 1, group: { id: GROUP, rules: [] } }),
+  })
+  await runPlan({ group: GROUP, directory: "C:/x", deadlineMs: 50000, deps })
+  const r = await applyProposal({ group: GROUP, directory: "C:/x", deps })
+  assert.equal(r.ok, false)
+  assert.equal(r.stage, "verify")
+  assert.equal(r.restored, true)
+  assert.ok(r.reason.includes("恢复"))
+  const imp = importsOf(mag)
+  assert.equal(imp.length, 2, "写了一次，复核不一致后恢复了一次")
+  assert.deepEqual(JSON.parse(imp[1].input), groupDoc, "恢复的是写回前的文档")
+})
+
+test("复核只看规则和判断模型：方案没有意图规则时 magpie 去掉 classifier，不算写坏", async () => {
+  const noIntent = { rules: [{ use: "zcode/GLM-5.3-Flash-Trial", more: ["zcode/GLM-5.3-Flash"], compact: true }] }
+  const { deps, mag, pending } = makeDeps({ content: JSON.stringify(noIntent) })
+  await runPlan({ group: GROUP, directory: "C:/x", deadlineMs: 50000, deps })
+  // magpie 收下后导出：规则原样，分组原来的 classifier 被去掉（没有意图规则时 magpie 自己的规矩）
+  mag.state.afterImport = (doc) => {
+    const d = structuredClone(doc)
+    delete d.group.classifier
+    return JSON.stringify(d)
+  }
+  const r = await applyProposal({ group: GROUP, directory: "C:/x", deps })
+  assert.equal(r.ok, true)
+  assert.equal(r.applied, true)
+  assert.equal(importsOf(mag).length, 1, "没有误判成写坏，不需要恢复")
+  assert.equal(pending.size, 0)
+})
+
+test("方案有意图规则但判断模型没留住：算写坏，恢复备份", async () => {
+  const { deps, mag } = makeDeps({ content: JSON.stringify(GOOD_PLAN) })
+  await runPlan({ group: GROUP, directory: "C:/x", deadlineMs: 50000, deps })
+  mag.state.afterImport = (doc) => {
+    const d = structuredClone(doc)
+    delete d.group.classifier
+    return JSON.stringify(d)
+  }
+  const r = await applyProposal({ group: GROUP, directory: "C:/x", deps })
+  assert.equal(r.ok, false)
+  assert.equal(r.restored, true)
+  assert.equal(importsOf(mag).length, 2)
 })

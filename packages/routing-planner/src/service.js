@@ -1,5 +1,5 @@
-// 本地 HTTP 服务（127.0.0.1）：GET /state、POST /plan、POST /undo、PUT /settings，
-// 外加 GET / 的界面页（内嵌令牌，界面脚本和样式在 GET /ui.js、GET /ui.css）和 GET /hello。
+// 本地 HTTP 服务（127.0.0.1）：GET /state、GET /pending/<分组>、POST /plan（只出方案）、POST /apply（写回待确认的方案）、
+// POST /undo、PUT /settings，外加 GET / 的界面页（内嵌令牌，界面脚本和样式在 GET /ui.js、GET /ui.css）和 GET /hello。
 // 写操作校验 authorization: Bearer <令牌>。所有回包带 CORS 头（页面 frame 的 origin 是 null），
 // OPTIONS 预检放行 authorization、content-type。
 // deps 全部注入，单测用端口 0 + 假件；路由逻辑在 handle 里，不依赖 server 对象，独立可测。
@@ -80,7 +80,8 @@ const pageHTML = (token) => `<!doctype html>
 </section>
 <section id="status" hidden></section>
 <section class="card" id="result" hidden>
-  <h2>新规则</h2>
+  <h2 id="result-title">方案</h2>
+  <p id="result-state" class="state"></p>
   <table>
     <thead><tr><th>条件</th><th>主模型</th><th>替补</th><th>思考强度</th></tr></thead>
     <tbody id="rules-body"></tbody>
@@ -91,7 +92,11 @@ const pageHTML = (token) => `<!doctype html>
     <h2>规划说明</h2>
     <ul id="plan-notes"></ul>
   </div>
-  <div class="row backup-row">
+  <div class="row propose-actions" id="propose-actions" hidden>
+    <button id="apply">应用到分组</button>
+    <button id="regen" class="secondary">重新生成</button>
+  </div>
+  <div class="row backup-row" id="backup-row" hidden>
     <p class="backup">备份 <code id="backup"></code></p>
     <button id="undo">恢复上一版</button>
   </div>
@@ -128,18 +133,26 @@ export async function handle(method, pathname, headers, rawBody, { token, direct
     return json(200, await deps.readSettings(directory))
   }
   if (method === "GET" && pathname === "/state") {
-    // groups 和 models 拉不到就给空列表，设置总能读出来；state 不含令牌
-    const [groups, models, settings] = await Promise.all([
+    // groups、models、pendingGroups 拉不到就给空列表，设置总能读出来；state 不含令牌
+    const [groups, models, settings, pendingGroups] = await Promise.all([
       deps.runMagpie(["groups"]).then(parseGroups).catch(() => []),
       deps.gatewayJson("/v1/models").then((d) => d?.data ?? []).catch(() => []),
       deps.readSettings(directory),
+      deps.pendingGroups(directory).catch(() => []),
     ])
-    return json(200, { groups, models, settings })
+    return json(200, { groups, models, settings, pendingGroups })
+  }
+  // 某个分组的待确认方案（关掉页面再回来时载入）；没有回 404
+  if (method === "GET" && pathname.startsWith("/pending/")) {
+    const group = decodeURIComponent(pathname.slice("/pending/".length))
+    const proposal = await deps.previewPending({ group, directory })
+    return proposal ? json(200, proposal) : json(404, { error: `分组 ${group} 没有待确认的方案` })
   }
 
   // —— 写操作：先验令牌 ——
   const write =
-    (method === "POST" && (pathname === "/plan" || pathname === "/undo")) || (method === "PUT" && pathname === "/settings")
+    (method === "POST" && (pathname === "/plan" || pathname === "/apply" || pathname === "/undo")) ||
+    (method === "PUT" && pathname === "/settings")
   if (write && (headers.authorization || "") !== `Bearer ${token}`) {
     return json(401, { error: "缺少或错误的令牌" })
   }
@@ -148,7 +161,7 @@ export async function handle(method, pathname, headers, rawBody, { token, direct
     const args = parseBody(rawBody)
     if (!args || typeof args.group !== "string" || args.group === "") return json(400, { error: "要 JSON：{group, request?, planner?}" })
     if (flights.has(args.group)) return json(409, { error: `分组 ${args.group} 已有一个规划在跑，等它结束再提交` })
-    // 页面路径总时限 120 秒，调规划模型最多 100 秒；超时三道门在 runPlan 里，服务层只传 deadline
+    // 只出方案，不写回。页面路径总时限 120 秒，调规划模型最多 100 秒；写回走 /apply
     const p = deps.runPlan({
       group: args.group,
       request: typeof args.request === "string" ? args.request : "",
@@ -157,6 +170,20 @@ export async function handle(method, pathname, headers, rawBody, { token, direct
       deadlineMs: 120000,
       plannerMaxMs: 100000,
     })
+    flights.set(args.group, p)
+    try {
+      return json(200, await p)
+    } finally {
+      flights.delete(args.group)
+    }
+  }
+
+  // 应用待确认的方案：用户看过方案后点「应用到分组」。和规划共用单飞位，同一分组不能边规划边应用。
+  if (method === "POST" && pathname === "/apply") {
+    const args = parseBody(rawBody)
+    if (!args || typeof args.group !== "string" || args.group === "") return json(400, { error: "要 JSON：{group}" })
+    if (flights.has(args.group)) return json(409, { error: `分组 ${args.group} 已有一个规划在跑，等它结束再应用` })
+    const p = deps.applyProposal({ group: args.group, directory })
     flights.set(args.group, p)
     try {
       return json(200, await p)

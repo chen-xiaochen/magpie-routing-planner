@@ -26,9 +26,13 @@ const isTrue = (v) => v === true
 const isPosInt = (v) => Number.isInteger(v) && v > 0
 const isMemberId = (id) => typeof id === "string" && id.length > 0
 
-// 规则摘要：use + intent，给 diff 用。
-const ruleSummary = (rule) =>
-  `${rule.use || "(无 use)"}${rule.intent ? ` · ${rule.intent}` : ""}`
+// 规则摘要：主模型加条件，给 diff 用。
+const ruleSummary = (rule) => {
+  const cond = [rule.intent, rule.compact && "压缩", rule.tokens && `长度≥${rule.tokens}`, rule.images && "带图"]
+    .filter(Boolean)
+    .join("，")
+  return `${rule.use || "(无 use)"}${cond ? ` · ${cond}` : ""}`
+}
 
 // 校验规划计划。plan 形如 {classifier?, rules: [规划规则]}。
 // noFallbackIds：被用户备注声明「不进替补」的成员 id——它们可以当主模型，但不得出现在任何规则的 more 里。
@@ -56,6 +60,10 @@ export function validatePlan(plan, { memberIds, knownModelIds, hasClassifier, no
     }
     const bad = Object.keys(rule).filter((f) => !PLANNED_FIELDS.includes(f))
     if (bad.length) errors.push(`${no}带白名单外的字段：${bad.join("、")}`)
+    // magpie 要求每条规则至少一个条件，没有条件的整份导入都会被拒收
+    if (!("intent" in rule) && !rule.compact && !("tokens" in rule) && !rule.images) {
+      errors.push(`${no}没有任何条件（intent、compact、tokens、images 至少要一个），magpie 会拒收`)
+    }
     if (!isMemberId(rule.use)) errors.push(`${no}缺 use 或 use 不是字符串`)
     else if (!memberIds.includes(rule.use)) errors.push(`${no}的 use「${rule.use}」不是分组成员 id`)
     if ("more" in rule) {
@@ -84,7 +92,13 @@ export function validatePlan(plan, { memberIds, knownModelIds, hasClassifier, no
   })
 
   if (intents > maxIntents) errors.push(`意图规则超过 ${maxIntents} 个（现在是 ${intents} 个）`)
-  const classifier = typeof plan.classifier === "string" && plan.classifier !== "" ? plan.classifier : null
+  // 判断模型：已知模型或分组。规划模型常把成员 id（带 :档位 后缀）直接当判断模型，已知模型表里只有不带后缀的，
+  // 所以带后缀的也认，归一成不带后缀的模型 id。
+  let classifier = typeof plan.classifier === "string" && plan.classifier !== "" ? plan.classifier : null
+  if (classifier && !known.has(classifier)) {
+    const bare = classifier.split(":")[0]
+    if (known.has(bare)) classifier = bare
+  }
   if (intents > 0) {
     if (classifier) {
       if (!known.has(classifier)) errors.push(`判断模型「${classifier}」不在已知模型或分组里`)
@@ -107,9 +121,10 @@ export const mergeGroupDoc = (doc, { plannedRules, classifier }) => {
   return next
 }
 
-// 规则前后差别，每条一句话。按 use+intent 配对：配上的内容不同算改动，前有后无算删除，后有前无算新增。
+// 规则前后差别，每条一句话。按主模型加全部条件配对：配上的内容不同算改动，前有后无算删除，后有前无算新增。
 export function diffRules(beforeRules = [], afterRules = []) {
-  const key = (r) => `${r.use ?? ""}\n${r.intent ?? ""}`
+  // 只看 use 和 intent 的话，同一个模型的「带图」「压缩」「长度」会并成一条，审核时看不全
+  const key = (r) => JSON.stringify([r.use ?? "", r.intent ?? "", !!r.compact, r.tokens ?? "", !!r.images])
   const before = new Map(beforeRules.map((r) => [key(r), r]))
   const after = new Map(afterRules.map((r) => [key(r), r]))
   const changes = []

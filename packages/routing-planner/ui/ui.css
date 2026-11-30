@@ -28,6 +28,7 @@
   --code-bg: #2a2e36;
 }
 * { box-sizing: border-box }
+[hidden] { display: none !important }
 body {
   margin: 0 auto;
   max-width: 720px;
@@ -57,7 +58,7 @@ select, textarea, input {
 }
 select { min-width: 200px }
 textarea { flex: 1; width: 100%; margin-top: 8px; resize: vertical }
-.note-add input { flex: 1; min-width: 140px }
+.note-add input:not([type="checkbox"]) { flex: 1; min-width: 140px }
 button {
   background: var(--accent);
   color: var(--accent-text);
@@ -99,7 +100,12 @@ th { color: var(--muted); font-weight: normal }
 #status.ok { background: var(--card); border: 1px solid var(--ok); color: var(--ok) }
 #hint { color: var(--err); margin: 10px 0 0 }
 .backup { flex: 1; margin: 0; overflow-wrap: anywhere }
-.backup-row { margin-top: 16px }
+.propose-actions, .backup-row { margin-top: 16px }
+button.secondary { background: transparent; color: var(--accent); border: 1px solid var(--accent) }
+.tag { color: var(--muted); font-size: 12px; margin-left: 6px; white-space: nowrap }
+.state { color: var(--muted); margin: 0 }
+.nofb { white-space: nowrap; font-size: 13px; color: var(--muted); margin-right: 8px }
+.nofb input { vertical-align: middle; margin-right: 4px; padding: 0 }
 .muted { color: var(--muted) }
 .spinner {
   width: 16px;

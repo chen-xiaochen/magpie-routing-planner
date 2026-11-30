@@ -54,12 +54,16 @@ test("diffRules：新增、删除、改动各一条", () => {
     { use: "d/m", more: ["c/m"] },
   ]
   const changes = diffRules(before, after)
-  assert.equal(changes.length, 3)
+  // 压缩规则多了一个长度条件：算换了一条规则（删旧增新），条件变了就是另一条规则
+  assert.equal(changes.length, 4)
   assert.ok(changes.some((c) => c.startsWith("新增：") && c.includes("d/m")))
   assert.ok(changes.some((c) => c.startsWith("删除：") && c.includes("c/m")))
-  assert.ok(changes.some((c) => c.startsWith("改动：") && c.includes("a/m")))
+  assert.ok(changes.includes("删除：a/m · 压缩"))
+  assert.ok(changes.includes("新增：a/m · 压缩，长度≥4096"))
   // 没变就没有输出
   assert.deepEqual(diffRules(before, before), [])
+  // 条件没变、只有替补变了才算改动
+  assert.deepEqual(diffRules(before, [{ ...before[0], more: ["x/m"] }, before[1], before[2]]), ["改动：a/m · 压缩"])
 })
 
 test("往返：合并后的文档结构和原导出一致，字段集合不变，能被 import 接受的形状", () => {
@@ -85,4 +89,20 @@ test("往返：合并后的文档结构和原导出一致，字段集合不变�
   }
   // JSON 序列化再回来等于自身（写入 stdin 的就是这段 JSON）
   assert.deepEqual(JSON.parse(JSON.stringify(merged)), merged)
+})
+
+test("diffRules：同一个模型的不同条件算不同规则，摘要把条件写全", () => {
+  const before = [{ use: "a/m", more: ["b/m"] }]
+  const after = [
+    { use: "a/m", more: ["b/m"], compact: true },
+    { use: "a/m", more: ["b/m"], images: true },
+    { use: "a/m", more: ["b/m"], tokens: 200000 },
+  ]
+  const changes = diffRules(before, after)
+  assert.equal(changes.length, 4, "新增三条 + 删除一条")
+  assert.ok(changes.some((c) => c.startsWith("新增：a/m · 长度≥200000")))
+  // 只有替补变了算改动
+  assert.deepEqual(diffRules([{ use: "a/m", compact: true }], [{ use: "a/m", more: ["b/m"], compact: true }]), [
+    "改动：a/m · 压缩",
+  ])
 })

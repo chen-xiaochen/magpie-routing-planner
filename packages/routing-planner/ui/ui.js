@@ -1,4 +1,5 @@
-// 路由规则规划页面脚本：拉 state 填下拉，POST plan 跑规划，PUT settings 记住规划模型和备注，POST undo 恢复上一版。
+// 路由规则规划页面脚本：拉 state 填下拉；POST plan 出方案（不写回）；用户看过点「应用到分组」后 POST apply 写回；
+// PUT settings 记住规划模型和备注；POST undo 恢复上一版。
 // 服务页不在插件页的 CSP 里（connect-src 'none' 只管插件页），同源 fetch 直接用。
 // 接口一律相对路径：经 magpie web 打开时页面落在 …/_magpie/service/ 子路径下，绝对路径会打到 magpie 根上。
 // 写操作都带 Bearer 令牌（服务渲染页面时内嵌的 window.__TOKEN__）。
@@ -10,7 +11,7 @@
 
   const $ = (id) => document.getElementById(id)
   const headers = { "content-type": "application/json", authorization: `Bearer ${window.__TOKEN__ || ""}` }
-  const state = { groups: [], models: [], settings: {} }
+  const state = { groups: [], models: [], settings: {}, pendingGroups: [] }
 
   const esc = (s) =>
     String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c])
@@ -36,38 +37,147 @@
 
   // 条件列：intent 文字、压缩、tokens 阈值、带图；useEffort 落「思考强度」列。
   const condText = (r) =>
-    [r.intent && `意图「${r.intent}」`, r.compact && "压缩", r.tokens && `长度超过 ${r.tokens}`, r.images && "带图"]
+    [r.intent && `意图「${r.intent}」`, r.compact && "压缩", r.tokens && `长度达到 ${r.tokens}`, r.images && "带图"]
       .filter(Boolean)
       .join("，") || "其余请求"
 
-  const rulesRows = (rules) =>
+  // 前 retainedCount 条是用户手写、原样保留的规则，标出来和新规划的区分。
+  const rulesRows = (rules, retainedCount = 0) =>
     (rules || [])
-      .map(
-        (r) =>
-          `<tr><td>${esc(condText(r))}</td><td><code>${esc(r.use)}</code></td><td>${
-            (r.more || []).map((m) => `<code>${esc(m)}</code>`).join("<br>") || "-"
-          }</td><td>${r.useEffort ? esc(r.useEffort) : "-"}</td></tr>`,
-      )
+      .map((r, i) => {
+        const kept = i < retainedCount ? ' <span class="tag">手写保留</span>' : ""
+        return `<tr><td>${esc(condText(r))}${kept}</td><td><code>${esc(r.use)}</code></td><td>${
+          (r.more || []).map((m) => `<code>${esc(m)}</code>`).join("<br>") || "-"
+        }</td><td>${r.useEffort ? esc(r.useEffort) : "-"}</td></tr>`
+      })
       .join("")
 
-  const renderResult = (r) => {
-    $("rules-body").innerHTML = rulesRows(r.rules)
+  const renderRules = (r) => {
+    $("rules-body").innerHTML = rulesRows(r.rules, r.retainedCount)
     const diff = r.diff || []
     $("diff").innerHTML = (diff.length ? diff : ["和上一版一样"]).map((d) => `<li>${esc(d)}</li>`).join("")
     const notes = r.notes || []
     $("plan-notes-block").hidden = !notes.length
     $("plan-notes").innerHTML = notes.map((n) => `<li>${esc(n)}</li>`).join("")
-    $("backup").textContent = r.backupPath
     $("result").hidden = false
+  }
+
+  // 两种状态：preview 是方案还没写回（给「应用到分组」「重新生成」），applied 是已写回（给备份和恢复）。
+  const showMode = (mode) => {
+    $("result-title").textContent = mode === "preview" ? "方案（还没写回）" : "已写回的规则"
+    $("result-state").textContent = mode === "preview" ? "看过没问题再应用；不满意就改需求重新生成" : "分组规则已更新"
+    $("propose-actions").hidden = mode !== "preview"
+    $("backup-row").hidden = mode !== "applied"
+  }
+
+  const renderPreview = (r) => {
+    renderRules(r)
+    showMode("preview")
     setStatus("")
   }
 
+  const renderApplied = (r) => {
+    renderRules(r)
+    $("backup").textContent = r.backupPath
+    showMode("applied")
+    setStatus("已写回分组", "ok")
+  }
+
   const renderFailure = (r) => {
-    if (r.stage === "validate") {
+    if (r.stale) {
+      // 方案已失效（预览后分组变了），留在页面上的方案不能再应用
+      $("result").hidden = true
+      setStatus(`方案已失效，什么都没写，请重新规划：\n${(r.errors || []).map((e) => `· ${e}`).join("\n")}`, "err")
+    } else if (r.stage === "validate") {
       setStatus(`规划没通过校验，什么都没写，分组保持原样：\n${(r.errors || []).map((e) => `· ${e}`).join("\n")}`, "err")
     } else {
-      setStatus(`规划失败（${r.stage}）：${r.reason || "没有返回原因"}`, "err")
+      const what = r.stage === "apply" ? "应用失败" : r.stage === "verify" ? "写回失败" : "规划失败"
+      setStatus(`${what}（${r.stage}）：${r.reason || "没有返回原因"}`, "err")
     }
+  }
+
+  const withBusy = async (buttons, run) => {
+    for (const b of buttons) $(b).disabled = true
+    $("busy").hidden = false
+    try {
+      await run()
+    } catch (e) {
+      setStatus(`连不上本地服务：${e.message}`, "err")
+    } finally {
+      for (const b of buttons) $(b).disabled = false
+      $("busy").hidden = true
+    }
+  }
+
+  // 出方案（不写回）。「开始规划」和「重新生成」是同一个动作，需求写在输入框里。
+  const plan = async () => {
+    const group = $("group").value
+    if (!group) {
+      setStatus("先选一个分组", "err")
+      return
+    }
+    $("result").hidden = true
+    setStatus("")
+    await withBusy(["plan", "regen"], async () => {
+      const res = await fetch("plan", {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          group,
+          request: $("request").value.trim(),
+          planner: $("planner").value || undefined,
+        }),
+      })
+      const r = await res.json()
+      if (r.error) setStatus(r.error, "err")
+      else if (r.ok) renderPreview(r)
+      else renderFailure(r)
+    })
+  }
+  $("plan").onclick = plan
+  $("regen").onclick = plan
+
+  // 用户看过方案后点「应用到分组」才写回（服务端先备份）。
+  $("apply").onclick = async () => {
+    const group = $("group").value
+    if (!group) return
+    await withBusy(["apply", "regen"], async () => {
+      const res = await fetch("apply", { method: "POST", headers, body: JSON.stringify({ group }) })
+      const r = await res.json()
+      if (r.error) setStatus(r.error, "err")
+      else if (r.ok) {
+        state.pendingGroups = state.pendingGroups.filter((g) => g !== group)
+        renderApplied(r)
+      } else renderFailure(r)
+    })
+  }
+
+  // 规划模型「记住上次选的」：变更即存服务端，App 和 magpie web 两边下次进来都生效。
+  $("planner").onchange = async () => {
+    const planner = $("planner").value
+    if (!planner) return
+    try {
+      const res = await fetch("settings", { method: "PUT", headers, body: JSON.stringify({ planner }) })
+      if (res.ok) state.settings = await res.json()
+    } catch {
+      // 存不上不挡规划，只是下次进来不记得
+    }
+  }
+
+  // 这个分组有落盘的待确认方案（关掉页面再回来）就摆出来。
+  const loadPending = async (group) => {
+    if (!group || !state.pendingGroups.includes(group)) return
+    try {
+      const res = await fetch(`pending/${encodeURIComponent(group)}`)
+      if (res.ok) renderPreview(await res.json())
+    } catch {
+      // 载入失败不影响重新规划
+    }
+  }
+  $("group").onchange = () => {
+    $("result").hidden = true
+    setStatus("")
+    loadPending($("group").value)
   }
 
   const renderNotes = () => {
@@ -91,50 +201,6 @@
         notes[Number(c.dataset.nofb)].noFallback = c.checked
         renderNotes()
       }
-    }
-  }
-
-  $("plan").onclick = async () => {
-    const group = $("group").value
-    if (!group) {
-      setStatus("先选一个分组", "err")
-      return
-    }
-    $("plan").disabled = true
-    $("busy").hidden = false
-    $("result").hidden = true
-    setStatus("")
-    try {
-      const res = await fetch("plan", {
-        method: "POST",
-        headers,
-        body: JSON.stringify({
-          group,
-          request: $("request").value.trim(),
-          planner: $("planner").value || undefined,
-        }),
-      })
-      const r = await res.json()
-      if (r.error) setStatus(r.error, "err")
-      else if (r.ok) renderResult(r)
-      else renderFailure(r)
-    } catch (e) {
-      setStatus(`连不上本地服务：${e.message}`, "err")
-    } finally {
-      $("plan").disabled = false
-      $("busy").hidden = true
-    }
-  }
-
-  // 规划模型「记住上次选的」：变更即存服务端，App 和 magpie web 两边下次进来都生效。
-  $("planner").onchange = async () => {
-    const planner = $("planner").value
-    if (!planner) return
-    try {
-      const res = await fetch("settings", { method: "PUT", headers, body: JSON.stringify({ planner }) })
-      if (res.ok) state.settings = await res.json()
-    } catch {
-      // 存不上不挡规划，只是下次进来不记得
     }
   }
 
@@ -189,6 +255,7 @@
     try {
       const res = await fetch("state")
       Object.assign(state, await res.json())
+      state.pendingGroups = state.pendingGroups || []
     } catch (e) {
       setStatus(`拉取状态失败：${e.message}`, "err")
       return
@@ -206,5 +273,6 @@
       $("hint").hidden = false
       $("hint").textContent = `没有可选的${missing.join("和")}，在 magpie 里建好后再刷新页面`
     }
+    loadPending($("group").value)
   })()
 })()

@@ -4,25 +4,21 @@
 const pct = (v) => (typeof v === "number" ? `${(v * 100).toFixed(1)}%` : "无")
 const n2 = (v, unit = "") => (typeof v === "number" ? `${Math.round(v * 100) / 100}${unit}` : "无")
 
-// 成员表一行：id 和各项真实指标，| 分隔。缺数据的指标写「无」，不造 0。
+// 成员表一行：id 和稳定指标，| 分隔。缺数据的指标写「无」，不造 0。
+// 只给规划模型稳定信号：额度窗口、近期错误率、平均首字延迟几小时就恢复，规则却长期生效，
+// 给了就会被当成降档或排除的理由，所以不进提示词。
 const memberLine = (m) => {
   const price = m.pricing
     ? `按 token 计费（prompt ${m.pricing.prompt} / completion ${m.pricing.completion}）`
     : "订阅内含，无目录价"
-  const windows = (m.quotaWindows || [])
-    .map((w) => `${w.name} 已用 ${w.used ?? "?"}%（${w.resetsAt ?? "?"} 重置）`)
-    .join("；")
   return [
     m.id,
     price,
     `上下文 ${m.contextWindow ?? "无"}`,
     m.image ? "能看图" : "不能看图",
     `30 天调用 ${m.calls ?? "无"} 次`,
-    `错误率 ${pct(m.errorRate)}`,
-    `平均首字 ${n2(m.avgTtftMs, "ms")}`,
     `输出速度 ${n2(m.outTokensPerSec, " tok/s")}`,
     `思考 token 占比 ${pct(m.reasoningShare)}`,
-    `额度窗口 ${windows || "无"}`,
   ].join(" | ")
 }
 
@@ -30,7 +26,8 @@ const SYSTEM = `你是 magpie 路由组的规则规划器。根据分组成员�
 
 【规则写法】规划规则只允许这些字段：
 - use：主模型 id；more：字符串数组，替补模型 id。两者都必须逐字照抄成员表里的 id，不要自己拼或改写。
-- intent：意图描述（可选）；compact: true（长对话压缩）；tokens: 正整数（输出长度上限）；images: true（带图请求）；useEffort: low/medium/high/xhigh/max（限制主模型思考强度，替补不受限）。
+- intent：意图描述；compact: true（长对话压缩）；tokens: 正整数（请求长度达到这个数才命中）；images: true（带图请求）；useEffort: low/medium/high/xhigh/max（限制主模型思考强度，替补不受限）。
+- 每条规则至少带一个条件（intent、compact、tokens、images 之一）；没有条件的规则 magpie 会拒收。
 
 【硬性限制】
 - 每条规则要有一个主模型加至少一个替补，合起来至少两个不同成员。
@@ -38,13 +35,13 @@ const SYSTEM = `你是 magpie 路由组的规则规划器。根据分组成员�
 - 有 intent 规则就必须给判断模型 classifier（可以是分组 id，如 group/xxx）。
 - 不要生成时段、目录、Agent、「当……时」条件或暂停规则；这些由用户手写，会原样保留，你不用复述。
 
+【规则是长期生效的】
+- 只按稳定信号定档位：模型的代际和定位、订阅内含还是按 token 计费、单价、上下文、能否看图。
+- 调用量、输出速度、思考占比只是参考，不要据此把某个模型整体排除、降为替补或只留给某一类任务。
+- 能力和价格相近的模型（比如同一档的正式版和试用版）同等对待，都要出现在规则里。
+
 【模型备注怎么落】用户写的临时事实要落到规则上：备注说某模型会过度思考，就用 useEffort 压低它的强度，只把它派给不急的分类，并且不要把它放进其他规则的替补（more）里。
 带【硬性要求】标记的备注必须逐条满足，违反任何一条整份规划无效：被标记的模型只能当某条规则的主模型（use），绝不能出现在任何规则的 more（替补）里。
-
-【数据怎么读】
-- 标「订阅内含」的模型没有目录价，主要看额度窗口：快见底的往后排。
-- 按 token 计费的模型看目录价。
-- 错误率高、没有调用量数据的模型不要当主力。
 
 【输出格式】只回一段 JSON：
 {"classifier": "<可选，判断模型 id>", "rules": [规划规则…], "notes": ["给用户看的说明，一两句"]}`

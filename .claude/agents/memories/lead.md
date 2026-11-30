@@ -20,4 +20,10 @@
 - Windows Git Bash 的 curl `-d` 传中文会变 GBK 乱码；可用性探测不受影响，传中文要走 fetch + JSON.stringify。
 - 插件宿主空闲会退出（3488 随之关闭），`magpie tool` 走网关 3425 不需要宿主在线；改插件 settings 直接写文件即可（每次规划重新读）。
 - `magpie group ls` 不是合法子命令，列分组用 `magpie groups`。
+- Windows 的保留端口范围会变（`netsh int ipv4 show excludedportrange protocol=tcp`）：落进去的端口监听报 `EACCES`，表现成「127.0.0.1 拒绝连接」。选端口要远离这些范围（本项目用 3990），入口页 `app.js` 里硬编码的端口和 `package.json` 要一起改。
+- 规划输入里不能放瞬时信号（额度窗口、近期错误率、首字延迟）：它们几小时就恢复，规划模型会拿它们当降档或排除的理由，而规则是长期生效的。只给稳定信号。
+- magpie 要求每条规则至少一个条件（intent、compact、tokens、images 之一），无条件的规则整份导入都会被拒收。
+- 写回后的复核只比规则和判断模型：magpie 导入时会归一别的字段（没有意图规则就去掉 `classifier`），拿整份文档做深比较会把正常写回误判成写坏。
+- magpie 目录里下架的模型（比如额度耗尽的 Flash-Trial）建不了组，但已留在真实分组里的不受影响，只标 `not served`。
+- 复核脚本和页面测试要注意：刷新页面后分组下拉回到第一项，要重新选；按钮在结果出现后的同一轮收尾里才恢复可用。
 - Doukui loop 在本 harness 的适配：没有 Task List 工具，WP 状态记 `PROGRESS.md`；Teamee 后台跑，等完成通知当监控循环；用 Skill 工具调受门控的 dispatcher 后门控上锁，P1 批准后立即 `--reset`。

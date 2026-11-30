@@ -40,7 +40,6 @@ test("buildPlannerMessages：system 有规则词汇、限制和输出格式；us
     "上下文 128000",
     "不能看图",
     "调用 1500 次",
-    "5 hours 已用 95%（2026-11-29T19:58:35Z 重置）",
     "zcode/GLM-5.4：会过度思考：规则里限 low",
     "old/m", // 上一版规则
     "上一版规则",
@@ -48,6 +47,9 @@ test("buildPlannerMessages：system 有规则词汇、限制和输出格式；us
   ]) {
     assert.ok(user.includes(s), `user 缺 ${s}`)
   }
+  // 瞬时信号不进规划输入：规则长期生效，几小时就恢复的额度窗口和错误率会被当成降档理由
+  for (const s of ["错误率", "首字", "额度窗口", "5 hours"]) assert.ok(!user.includes(s), `user 不该有 ${s}`)
+  for (const s of ["规则是长期生效的", "至少带一个条件", "请求长度达到这个数才命中"]) assert.ok(sys.includes(s), `system 缺 ${s}`)
 })
 
 test("buildPlannerMessages：按 token 计费带目录价，没备份写「没有备份」，需求为空写明", () => {

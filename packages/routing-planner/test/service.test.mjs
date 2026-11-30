@@ -6,7 +6,7 @@ import { test } from "node:test"
 import assert from "node:assert/strict"
 import { readFile } from "node:fs/promises"
 import { startService, parseGroups } from "../src/service.js"
-import { buildTool, formatPlanResult } from "../src/tool.js"
+import { buildTool, formatPlanResult, formatApplyResult } from "../src/tool.js"
 
 // 真实 magpie groups 输出（2026-11-30 抓的，FREE 组规则链截短）
 const GROUPS_TEXT = `  千问MASS    group/qianwenmass  drain no member ready  mass/* (matches nothing) → linxi/* (matches nothing)
@@ -23,7 +23,7 @@ const TOKEN = "tok123"
 const DIR = "fake-config-dir"
 
 const makeDeps = (over = {}) => {
-  const calls = { runPlan: [], restore: [], settings: [] }
+  const calls = { runPlan: [], apply: [], preview: [], restore: [], settings: [] }
   const deps = {
     runMagpie: async () => GROUPS_TEXT,
     gatewayJson: async () => ({ data: [{ id: "zcode/GLM-5.3", display_name: "GLM", reasoning_levels: ["low", "high"] }] }),
@@ -32,10 +32,20 @@ const makeDeps = (over = {}) => {
       calls.settings.push(patch)
       return { planner: patch.planner ?? "zcode/GLM-5.3-Flash-Trial", notes: patch.notes ?? [] }
     },
+    // 页面路径：plan 只出方案，apply 才写回
     runPlan: async (args) => {
       calls.runPlan.push(args)
-      return over.planResult ?? { ok: true, rules: [], diff: [], backupPath: "b.json", notes: [], planner: "m" }
+      return over.planResult ?? { ok: true, applied: false, rules: [], diff: [], notes: [], planner: "m" }
     },
+    applyProposal: async (args) => {
+      calls.apply.push(args)
+      return over.applyResult ?? { ok: true, applied: true, rules: [], diff: [], backupPath: "b.json", notes: [], planner: "m" }
+    },
+    previewPending: async (args) => {
+      calls.preview.push(args)
+      return over.pending ?? null
+    },
+    pendingGroups: async () => over.pendingGroups ?? [],
     latestBackup: async () => null,
     restoreBackup: async (_dir, group, doc) => calls.restore.push({ group, doc }),
     ...over.deps,
@@ -70,6 +80,7 @@ test("写操作不带令牌或带错令牌回 401", async () => {
   try {
     for (const [method, path, body] of [
       ["POST", "/plan", '{"group":"g"}'],
+      ["POST", "/apply", '{"group":"g"}'],
       ["POST", "/undo", '{"group":"g"}'],
       ["PUT", "/settings", "{}"],
     ]) {
@@ -97,9 +108,43 @@ test("GET /state 给出分组、模型、设置，回包带 CORS 头且不含令
     ])
     assert.deepEqual(body.models, [{ id: "zcode/GLM-5.3", display_name: "GLM", reasoning_levels: ["low", "high"] }])
     assert.deepEqual(body.settings, { planner: "zcode/GLM-5.3-Flash-Trial", notes: [] })
+    assert.deepEqual(body.pendingGroups, [], "没有待确认方案时是空列表")
     assert.ok(!JSON.stringify(body).includes(TOKEN), "state 不含令牌")
   } finally {
     stop(server)
+  }
+})
+
+test("POST /apply 校验令牌后把分组交给 applyProposal；缺 group 回 400", async () => {
+  const { server, base, calls } = await start()
+  try {
+    const res = await fetch(base + "/apply", { method: "POST", headers: { authorization: `Bearer ${TOKEN}` }, body: '{"group":"free"}' })
+    assert.equal(res.status, 200)
+    assert.equal((await res.json()).applied, true)
+    assert.deepEqual(calls.apply, [{ group: "free", directory: DIR }])
+    const bad = await fetch(base + "/apply", { method: "POST", headers: { authorization: `Bearer ${TOKEN}` }, body: "{}" })
+    assert.equal(bad.status, 400)
+  } finally {
+    stop(server)
+  }
+})
+
+test("GET /pending/<分组> 给出待确认方案，没有回 404；/state 列出有待确认方案的分组", async () => {
+  const none = await start()
+  try {
+    assert.equal((await fetch(none.base + "/pending/free")).status, 404)
+    assert.deepEqual((await (await fetch(none.base + "/state")).json()).pendingGroups, [])
+  } finally {
+    stop(none.server)
+  }
+  const proposal = { ok: true, applied: false, rules: [], diff: [], notes: [], planner: "m" }
+  const has = await start({ pending: proposal, pendingGroups: ["free"] })
+  try {
+    assert.deepEqual(await (await fetch(has.base + "/pending/free")).json(), proposal)
+    assert.deepEqual(has.calls.preview, [{ group: "free", directory: DIR }])
+    assert.deepEqual((await (await fetch(has.base + "/state")).json()).pendingGroups, ["free"])
+  } finally {
+    stop(has.server)
   }
 })
 
@@ -212,26 +257,51 @@ test("index.mjs 只导出一个插件函数；工具 args 的 group 必填", asy
   assert.deepEqual(exported, ["RoutingPlanner"])
   const tool = buildTool()
   assert.ok(tool.args.required.includes("group"))
+  assert.equal(tool.args.properties.apply.type, "boolean", "apply 是可选的布尔开关：默认只出方案")
   assert.equal(typeof tool.execute, "function")
 })
 
-test("formatPlanResult：成功列规则和备份，validate 失败列错误清单", () => {
-  const ok = formatPlanResult({
+test("formatPlanResult：方案文本列规则和差别，写明还没写回、怎么确认；失败各 stage 有话术", () => {
+  const preview = formatPlanResult({
     ok: true,
-    planner: "zcode/GLM-5.4",
+    applied: false,
+    group: "free",
+    planner: "zcode/GLM-5.4:low",
     rules: [{ intent: "写代码", use: "zcode/GLM-5.4", more: ["zcode/GLM-5.3"], useEffort: "low" }],
+    retainedCount: 0,
     diff: ["新增：zcode/GLM-5.4 · 写代码"],
-    backupPath: "backups/free-x.json",
     notes: ["GLM-5.4 会过度思考，限了 low"],
   })
-  assert.ok(ok.includes("意图「写代码」，思考强度 low → zcode/GLM-5.4 → zcode/GLM-5.3"))
-  assert.ok(ok.includes("新增：zcode/GLM-5.4 · 写代码"))
-  assert.ok(ok.includes("备份：backups/free-x.json"))
+  assert.ok(preview.includes("还没写回"))
+  assert.ok(preview.includes("意图「写代码」，思考强度 low → zcode/GLM-5.4 → zcode/GLM-5.3"))
+  assert.ok(preview.includes("新增：zcode/GLM-5.4 · 写代码"))
+  assert.ok(preview.includes("--group free --apply"), "告诉 agent 确认后怎么写回")
+  assert.ok(!preview.includes("备份："), "方案阶段没有备份")
   const bad = formatPlanResult({ ok: false, stage: "validate", errors: ["第 1 条不是对象"] })
-  assert.ok(bad.includes("第 1 条不是对象"))
-  assert.ok(bad.includes("什么都没写"))
+  assert.ok(bad.includes("第 1 条不是对象") && bad.includes("什么都没写"))
   const timeout = formatPlanResult({ ok: false, stage: "timeout", reason: "规划模型没回完" })
   assert.ok(timeout.includes("规划模型没回完"))
+})
+
+test("formatApplyResult：成功列规则和备份路径；没有方案、被拒收、恢复备份各有话术", () => {
+  const ok = formatApplyResult({
+    ok: true,
+    applied: true,
+    planner: "zcode/GLM-5.4:low",
+    rules: [{ intent: "写代码", use: "zcode/GLM-5.4", more: ["zcode/GLM-5.3"] }],
+    retainedCount: 0,
+    diff: [],
+    backupPath: "backups/free-x.json",
+  })
+  assert.ok(ok.includes("已写回分组规则") && ok.includes("备份：backups/free-x.json"))
+  const none = formatApplyResult({ ok: false, stage: "apply", reason: "没有待确认的方案" })
+  assert.ok(none.includes("应用失败") && none.includes("没有待确认的方案"))
+  const rejected = formatApplyResult({ ok: false, stage: "verify", reason: "magpie 拒收这份方案，分组保持原样：x" })
+  assert.ok(rejected.includes("写回失败") && rejected.includes("拒收"))
+  const restored = formatApplyResult({ ok: false, stage: "verify", restored: true, reason: "写回后复核不一致，已恢复" })
+  assert.ok(restored.includes("写回失败") && restored.includes("已恢复"))
+  const stale = formatApplyResult({ ok: false, stage: "validate", stale: true, errors: ["第 1 条的 use 不是成员 id"], reason: "预览之后分组变了" })
+  assert.ok(stale.includes("方案已失效") && stale.includes("什么都没写"))
 })
 
 test("GET /settings 返回设置（读操作，不要令牌）", async () => {

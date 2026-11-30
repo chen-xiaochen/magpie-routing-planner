@@ -38,7 +38,7 @@ test("服务页含令牌注入和界面要素；/ui.js、/ui.css 可取，路径
   try {
     const html = await (await fetch(base + "/")).text()
     assert.ok(html.includes(`window.__TOKEN__ = "${TOKEN}"`), "令牌内嵌进页面")
-    for (const id of ["group", "planner", "request", "plan", "busy", "notes", "note-add", "notes-save", "status", "result", "rules-body", "diff", "plan-notes", "backup", "undo"]) {
+    for (const id of ["group", "planner", "request", "plan", "busy", "notes", "note-add", "notes-save", "status", "result", "result-title", "result-state", "rules-body", "diff", "plan-notes", "backup", "undo", "propose-actions", "apply", "regen", "backup-row"]) {
       assert.ok(html.includes(`id="${id}"`), `界面要有 ${id}`)
     }
     assert.ok(html.includes('href="ui.css"'), "样式走外部文件（相对路径，代理子路径下也能落对）")

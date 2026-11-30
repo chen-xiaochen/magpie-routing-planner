@@ -30,6 +30,12 @@ test("白名单外的字段被拒", () => {
   assert.ok(r.errors.some((e) => e.includes("pause")))
 })
 
+test("没有任何条件的规则被拒（magpie 会拒收这种规则）", () => {
+  const r = validatePlan({ rules: [{ use: "zcode/GLM-5.3", more: ["zcode/GLM-5.3-Flash"] }] }, ctx)
+  assert.equal(r.ok, false)
+  assert.ok(r.errors.some((e) => e.includes("没有任何条件")))
+})
+
 test("没有判断模型的意图规则被拒；classifier 不在已知模型里也被拒", () => {
   const rule = { use: "zcode/GLM-5.3", more: ["zcode/GLM-5.3-Flash"], intent: "an easy task" }
   const r = validatePlan({ rules: [rule] }, ctx)
@@ -100,6 +106,17 @@ test("被备注声明不进替补的模型不得出现在替补里；当主模�
   assert.equal(r.ok, false)
   assert.ok(r.errors.some((e) => e.includes("不进替补") && e.includes("zcode/GLM-5.4:low+high+max")))
   // 当主模型没问题（备注限的是替补位）
-  const okPlan = { rules: [{ use: "zcode/GLM-5.4:low+high+max", more: ["zcode/GLM-5.3"], useEffort: "low" }] }
+  const okPlan = { rules: [{ use: "zcode/GLM-5.4:low+high+max", more: ["zcode/GLM-5.3"], useEffort: "low", images: true }] }
   assert.equal(validatePlan(okPlan, nofbCtx).ok, true)
+})
+
+test("判断模型写成带档位后缀的成员 id 也认，归一成不带后缀的模型 id", () => {
+  const rule = { use: "zcode/GLM-5.4:low+high+max", more: ["zcode/GLM-5.3-Flash"], intent: "an easy task" }
+  const r = validatePlan({ rules: [rule], classifier: "zcode/GLM-5.3:high" }, ctx)
+  assert.equal(r.ok, true)
+  assert.equal(r.normalized.classifier, "zcode/GLM-5.3")
+  // 去掉后缀也不认识才算不认识
+  const r2 = validatePlan({ rules: [rule], classifier: "zcode/ghost:low" }, ctx)
+  assert.equal(r2.ok, false)
+  assert.ok(r2.errors.some((e) => e.includes("zcode/ghost:low")))
 })
