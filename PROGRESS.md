@@ -121,3 +121,5 @@ quota-interrupt: {
 | 2026-11-30 01:36 | WP-1 结算：9/9 过（人工门回填通过） |
 | 2026-11-30 00:44 | 第 1 轮开始：dispatch WP-1 |
 | 2026-11-30 | loop 启动：P1 已批准，阈值覆盖见上 |
+
+| 2026-11-30 20:5x | 发布：npm routing-planner@0.1.1（latest）；图标两处（page/icon.svg 标签单色、magpie.icon 卡片渐变 data URI）；补 LICENSE（包内+仓库根）、中英 summary、opencode 搜索关键词；GitHub 打 magpie-plugin topic（monorepo 吃不到 Unofficial 收录，仅作标记）；沙箱 npm 安装链路验证通过 |
