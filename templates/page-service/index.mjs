@@ -28,7 +28,9 @@ const uiHTML = `<!doctype html>
 const listen = (port) =>
   new Promise((resolve) => {
     const srv = createServer((req, res) => {
-      // 页面的 frame 是沙箱（origin 为 null），跨源读回包要放行 CORS
+      // 模板只有 /hello、不涉密，所以这里用 *。服务有写操作或用户数据时，
+      // 要换成 Host/Origin 守卫加令牌，写法见 reference/magpie-plugin-spec.md
+      // 「页面」一节和 packages/routing-planner/src/service.js。
       res.setHeader("access-control-allow-origin", "*")
       if (req.method === "GET" && req.url === "/hello") {
         res.setHeader("content-type", "text/plain; charset=utf-8")
