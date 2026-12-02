@@ -2,3 +2,11 @@ node_modules/
 .sandbox/
 .claude-state
 .codegraph/
+.claude/
+task.md
+PROGRESS.md
+docs/plan/
+docs/superpowers/
+docs/reports/
+docs/archive/
+docs/wp/
