@@ -1,7 +1,10 @@
 // 本地 HTTP 服务（127.0.0.1）：GET /state、GET /pending/<分组>、POST /plan（只出方案）、POST /apply（写回待确认的方案）、
 // POST /undo、PUT /settings，外加 GET / 的界面页（内嵌令牌，界面脚本和样式在 GET /ui.js、GET /ui.css）和 GET /hello。
-// 写操作校验 authorization: Bearer <令牌>。所有回包带 CORS 头（页面 frame 的 origin 是 null），
-// OPTIONS 预检放行 authorization、content-type。
+// 来源守卫在 startService 的请求入口：Host 必须是本服务自己的（127.0.0.1:<端口> 或 localhost:<端口>，挡 DNS 重绑定，
+// 缺失也不行）；Origin 只放行 无 / null（magpie 沙箱 frame）/ 本服务自己的，外域一律 403，带令牌也 403。
+// CORS 只回显放行的 Origin（null→null，自己→原样，无 Origin 不发），带 vary: Origin；OPTIONS 预检放行 authorization、content-type。
+// 带令牌的 GET / 只回给导航（无 Origin 头的请求），带 Origin 一律 403——外域拿不到令牌；
+// GET /state、/settings、/pending/* 和写操作都要 authorization: Bearer <令牌>，GET /hello、/ui.js、/ui.css 公开。
 // deps 全部注入，单测用端口 0 + 假件；路由逻辑在 handle 里，不依赖 server 对象，独立可测。
 import { createServer } from "node:http"
 import { readFile } from "node:fs/promises"
@@ -9,7 +12,6 @@ import { extname, resolve, sep } from "node:path"
 import { fileURLToPath } from "node:url"
 
 const CORS_HEADERS = {
-  "access-control-allow-origin": "*",
   "access-control-allow-methods": "GET, POST, PUT, OPTIONS",
   "access-control-allow-headers": "authorization, content-type",
 }
@@ -122,6 +124,8 @@ export async function handle(method, pathname, headers, rawBody, { token, direct
     return { status: 200, type: "text/plain; charset=utf-8", body: `hello from routing-planner at ${new Date().toISOString()}` }
   }
   if (method === "GET" && (pathname === "/" || pathname === "")) {
+    // 带令牌的页面只回给导航：外域能用沙箱 iframe 伪造 Origin: null，带 Origin 的请求一律不给
+    if (headers.origin !== undefined) return json(403, { error: "页面只回给导航请求" })
     return { status: 200, type: "text/html; charset=utf-8", body: pageHTML(token) }
   }
   if (method === "GET" && /^\/ui\b/.test(pathname)) {
@@ -129,6 +133,16 @@ export async function handle(method, pathname, headers, rawBody, { token, direct
     if (file) return file
     return json(404, { error: "not found" })
   }
+
+  // —— 读接口和写操作：先验令牌 ——
+  const guarded =
+    (method === "GET" && (pathname === "/settings" || pathname === "/state" || pathname.startsWith("/pending/"))) ||
+    (method === "POST" && (pathname === "/plan" || pathname === "/apply" || pathname === "/undo")) ||
+    (method === "PUT" && pathname === "/settings")
+  if (guarded && (headers.authorization || "") !== `Bearer ${token}`) {
+    return json(401, { error: "缺少或错误的令牌" })
+  }
+
   if (method === "GET" && pathname === "/settings") {
     return json(200, await deps.readSettings(directory))
   }
@@ -147,14 +161,6 @@ export async function handle(method, pathname, headers, rawBody, { token, direct
     const group = decodeURIComponent(pathname.slice("/pending/".length))
     const proposal = await deps.previewPending({ group, directory })
     return proposal ? json(200, proposal) : json(404, { error: `分组 ${group} 没有待确认的方案` })
-  }
-
-  // —— 写操作：先验令牌 ——
-  const write =
-    (method === "POST" && (pathname === "/plan" || pathname === "/apply" || pathname === "/undo")) ||
-    (method === "PUT" && pathname === "/settings")
-  if (write && (headers.authorization || "") !== `Bearer ${token}`) {
-    return json(401, { error: "缺少或错误的令牌" })
   }
 
   if (method === "POST" && pathname === "/plan") {
@@ -214,8 +220,27 @@ export async function handle(method, pathname, headers, rawBody, { token, direct
 export const startService = ({ port, directory, deps, token }) =>
   new Promise((resolve, reject) => {
     const flights = new Map()
+    let hosts = [] // 本服务自己的 Host（127.0.0.1:<端口> / localhost:<端口>）
+    let own = [] // 本服务自己的 Origin（http:// 前缀）
     const server = createServer(async (req, res) => {
+      // 来源守卫先于一切：DNS 重绑定的页面和本服务「同源」，令牌和 CORS 都挡不住它，Host 必须先验；
+      // 外域 Origin 的请求即使带了令牌也直接 403
+      const origin = req.headers.origin
+      if (
+        !hosts.includes(String(req.headers.host ?? "").toLowerCase()) ||
+        (origin !== undefined && origin !== "null" && !own.includes(origin))
+      ) {
+        res.statusCode = 403
+        res.setHeader("content-type", "application/json; charset=utf-8")
+        res.end(JSON.stringify({ error: "只服务于本机页面" }))
+        return
+      }
       for (const [k, v] of Object.entries(CORS_HEADERS)) res.setHeader(k, v)
+      // CORS 只回显放行的 Origin（null→null，自己→原样）；没有 Origin 头（导航、script/css 加载）就不发
+      if (origin !== undefined) {
+        res.setHeader("access-control-allow-origin", origin)
+        res.setHeader("vary", "Origin")
+      }
       try {
         const chunks = []
         for await (const chunk of req) chunks.push(chunk)
@@ -239,5 +264,10 @@ export const startService = ({ port, directory, deps, token }) =>
       }
     })
     server.once("error", reject)
-    server.listen(port, "127.0.0.1", () => resolve({ server, port: server.address().port, token }))
+    server.listen(port, "127.0.0.1", () => {
+      const actual = server.address().port
+      hosts = [`127.0.0.1:${actual}`, `localhost:${actual}`]
+      own = hosts.map((h) => `http://${h}`)
+      resolve({ server, port: actual, token })
+    })
   })

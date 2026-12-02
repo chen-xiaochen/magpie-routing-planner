@@ -77,6 +77,10 @@ export async function runPlan({
   const secs = (ms) => `${Math.max(0, Math.round(ms / 1000))} 秒`
   const settings = await d.readSettings(directory)
   const plannerId = planner || settings.planner
+  // 还没选规划模型：不读分组、不调模型，告诉用户先去哪选
+  if (!plannerId) {
+    return { ok: false, stage: "plan", reason: "还没选规划模型：在插件页面的「规划模型」里选一个，或带 planner 参数指定" }
+  }
   const timeoutResult = (why) => ({
     ok: false,
     stage: "timeout",

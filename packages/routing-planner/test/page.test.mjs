@@ -1,6 +1,7 @@
 // [unit] 页面静态检查：插件入口页 index.html 只引外部脚本、没有内联脚本；
 // page/app.js 取服务地址时先看 magpie.service、导航 URL 带主题参数。
 // 服务页 GET / 含令牌注入和界面要素；/ui.js、/ui.css 能取到，路径穿越被挡。
+// ui.js 文本：读请求带令牌、接口走相对路径、没选规划模型有占位和拦截。
 import { test } from "node:test"
 import assert from "node:assert/strict"
 import { readFile } from "node:fs/promises"
@@ -49,9 +50,12 @@ test("服务页含令牌注入和界面要素；/ui.js、/ui.css 可取，路径
     assert.match(js.headers.get("content-type") || "", /javascript/)
     const jsText = await js.text()
     assert.ok(jsText.includes("prefers-color-scheme"), "主题有系统偏好兜底")
-    assert.ok(jsText.includes("Bearer"), "写操作带令牌")
-    assert.ok(jsText.includes('fetch("state")'), "接口走相对路径（magpie web 代理子路径兼容）")
+    assert.ok(jsText.includes("Bearer"), "读写请求都带令牌")
+    assert.ok(jsText.includes('fetch("state", { headers })'), "拉 state 带令牌，接口走相对路径（magpie web 代理子路径兼容）")
+    assert.ok(jsText.includes('fetch(`pending/${encodeURIComponent(group)}`, { headers })'), "拉待确认方案带令牌")
     assert.ok(!/fetch\("\//.test(jsText), "没有绝对路径的 fetch")
+    assert.ok(jsText.includes('new Option("先选一个规划模型", "")'), "没选过规划模型时下拉第一项放占位")
+    assert.ok(jsText.includes('setStatus("先选一个规划模型", "err")'), "没选规划模型点「开始规划」提示先选")
 
     const css = await fetch(base + "/ui.css")
     assert.equal(css.status, 200)

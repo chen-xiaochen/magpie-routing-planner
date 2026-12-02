@@ -8,10 +8,10 @@ import { readSettings, writeSettings } from "../src/settings.js"
 
 test("readSettings：文件不存在或解析失败都用默认值，不抛", async () => {
   const dir = await mkdtemp(join(tmpdir(), "rp-settings-"))
-  assert.deepEqual(await readSettings(dir), { planner: "zcode/GLM-5.3-Flash:low", notes: [] })
+  assert.deepEqual(await readSettings(dir), { planner: "", notes: [] })
   await mkdir(join(dir, "routing-planner"), { recursive: true })
   await writeFile(join(dir, "routing-planner", "settings.json"), "{oops", "utf8")
-  assert.deepEqual(await readSettings(dir), { planner: "zcode/GLM-5.3-Flash:low", notes: [] })
+  assert.deepEqual(await readSettings(dir), { planner: "", notes: [] })
 })
 
 test("writeSettings：合并 patch，读回一致；notes 形状是 [{model, note, noFallback?}]", async () => {

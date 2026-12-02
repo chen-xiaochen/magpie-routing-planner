@@ -139,6 +139,23 @@ test("没有任何条件的规则被拦下，问题清单反馈给规划模型�
   assert.equal(importsOf(mag).length, 0)
 })
 
+test("没选规划模型：不读分组、不调模型，提示先去插件页面选", async () => {
+  const { deps, chat } = makeDeps({ content: JSON.stringify(GOOD_PLAN) })
+  deps.readSettings = async () => ({ planner: "", notes: [] })
+  let loaded = 0
+  deps.loadContext = async () => {
+    loaded++
+    return makeCtx()
+  }
+  const r = await runPlan({ group: GROUP, directory: "C:/x", deadlineMs: 50000, deps })
+  assert.equal(r.ok, false)
+  assert.equal(r.stage, "plan")
+  assert.ok(r.reason.includes("还没选规划模型"))
+  assert.ok(r.reason.includes("「规划模型」"))
+  assert.equal(loaded, 0)
+  assert.equal(chat.length, 0)
+})
+
 test("一开始剩余时间就不够一次规划：直接超时，模型都没调", async () => {
   const { deps, mag, chat } = makeDeps({ content: JSON.stringify(GOOD_PLAN) })
   const r = await runPlan({ group: GROUP, directory: "C:/x", deadlineMs: 3000, deps })

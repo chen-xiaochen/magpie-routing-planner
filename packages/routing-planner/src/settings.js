@@ -2,8 +2,8 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 
-// 默认规划模型带 :low：不带思考强度后缀的 zcode 模型会开高强度思考，工具 35 秒预算内回不完。
-const DEFAULTS = { planner: "zcode/GLM-5.3-Flash:low", notes: [] }
+// 不预置规划模型：用户第一次在插件页面上选，选了存进 settings.json。
+const DEFAULTS = { planner: "", notes: [] }
 const settingsPath = (directory) => join(directory, "routing-planner", "settings.json")
 
 const normalize = (doc) => ({

@@ -2,7 +2,7 @@
 // PUT settings 记住规划模型和备注；POST undo 恢复上一版。
 // 服务页不在插件页的 CSP 里（connect-src 'none' 只管插件页），同源 fetch 直接用。
 // 接口一律相对路径：经 magpie web 打开时页面落在 …/_magpie/service/ 子路径下，绝对路径会打到 magpie 根上。
-// 写操作都带 Bearer 令牌（服务渲染页面时内嵌的 window.__TOKEN__）。
+// 读写请求都带 Bearer 令牌（服务渲染页面时内嵌的 window.__TOKEN__）。
 // 主题：URL ?theme=dark|light 优先（插件入口页把 magpie 的主题传过来），没有就跟系统偏好。
 ;(() => {
   const theme = new URLSearchParams(location.search).get("theme")
@@ -116,6 +116,11 @@
       setStatus("先选一个分组", "err")
       return
     }
+    const planner = $("planner").value
+    if (!planner) {
+      setStatus("先选一个规划模型", "err")
+      return
+    }
     $("result").hidden = true
     setStatus("")
     await withBusy(["plan", "regen"], async () => {
@@ -125,7 +130,7 @@
         body: JSON.stringify({
           group,
           request: $("request").value.trim(),
-          planner: $("planner").value || undefined,
+          planner,
         }),
       })
       const r = await res.json()
@@ -168,7 +173,7 @@
   const loadPending = async (group) => {
     if (!group || !state.pendingGroups.includes(group)) return
     try {
-      const res = await fetch(`pending/${encodeURIComponent(group)}`)
+      const res = await fetch(`pending/${encodeURIComponent(group)}`, { headers })
       if (res.ok) renderPreview(await res.json())
     } catch {
       // 载入失败不影响重新规划
@@ -253,7 +258,7 @@
 
   ;(async () => {
     try {
-      const res = await fetch("state")
+      const res = await fetch("state", { headers })
       Object.assign(state, await res.json())
       state.pendingGroups = state.pendingGroups || []
     } catch (e) {
@@ -267,6 +272,11 @@
       state.settings.planner,
       "没有可选模型",
     )
+    // 还没选过规划模型：第一项放占位并选中它，plan() 见空值拦住
+    if (state.models.length && !state.settings.planner) {
+      $("planner").prepend(new Option("先选一个规划模型", ""))
+      $("planner").value = ""
+    }
     renderNotes()
     const missing = [!state.groups.length && "分组", !state.models.length && "模型"].filter(Boolean)
     if (missing.length) {

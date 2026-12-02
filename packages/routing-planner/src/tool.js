@@ -73,7 +73,7 @@ export const buildTool = () => ({
     properties: {
       group: { type: "string", description: "分组 id，magpie groups 输出里 group/<id> 的 <id>" },
       request: { type: "string", description: "对规则的需求，一句话，可省略" },
-      planner: { type: "string", description: "规划模型 id，可省略，默认用设置里的" },
+      planner: { type: "string", description: "规划模型 id，可省略；第一次用先在插件页面的「规划模型」里选一次，或在这里指定" },
       apply: { type: "boolean", description: "true：把该分组待确认的方案写回（用户看过方案并同意之后才用）" },
     },
     required: ["group"],

@@ -1,10 +1,12 @@
 // [unit] 服务：无令牌/错令牌写操作 401；同分组并发 409、跑完摘掉；GET /state 形状（分组、模型、设置，不含令牌）；
 // POST /plan 参数透传给 runPlan（页面时限 120000/100000）；POST /undo 恢复最近备份；PUT /settings 合并写回；
 // OPTIONS 预检放行 authorization、content-type；GET / 内嵌令牌。
+// 来源守卫：伪造/缺失 Host 403；外域 Origin 全接口 403；GET / 只回导航；读接口验令牌；CORS 回显放行的 Origin。
 // 另加：parseGroups 容错解析（真实 magpie groups 样例）；index.mjs 只导出一个插件函数；工具 args 的 group 必填。
 import { test } from "node:test"
 import assert from "node:assert/strict"
 import { readFile } from "node:fs/promises"
+import { request, Agent } from "node:http"
 import { startService, parseGroups } from "../src/service.js"
 import { buildTool, formatPlanResult, formatApplyResult } from "../src/tool.js"
 
@@ -64,6 +66,31 @@ const stop = (server) => {
   server.close()
 }
 
+// 守卫矩阵用例走 http.request：fetch 改不了 Host 头；而且全局 fetch 的连接池在「旧服务刚关、新服务恰好
+// 分到同一端口」时会复用半死连接，偶发 fetch failed。keepAlive: false 每请求一条新连接，用完即关，没这个竞态。
+// Host 缺省由 Node 自动补成 127.0.0.1:<端口>（HTTP/1.1 必带）；要伪造/省略 Host 就显式传 headers.host 或 setHost: false。
+const rawAgent = new Agent({ keepAlive: false })
+const rawRequest = (port, { method = "GET", path = "/", headers = {}, setHost, body } = {}) =>
+  new Promise((resolve, reject) => {
+    const req = request(
+      { host: "127.0.0.1", port, method, path, headers, agent: rawAgent, setHost: setHost ?? headers.host === undefined },
+      (res) => {
+        const chunks = []
+        res.on("data", (c) => chunks.push(c))
+        res.on("end", () =>
+          resolve({
+            status: res.statusCode,
+            headers: res.headers,
+            text: () => Buffer.concat(chunks).toString("utf8"),
+          }),
+        )
+      },
+    )
+    req.on("error", reject)
+    if (body) req.write(body)
+    req.end()
+  })
+
 test("parseGroups：取名字和 group/<id>，跳过状态行和续行", () => {
   assert.deepEqual(parseGroups(GROUPS_TEXT), [
     { name: "千问MASS", id: "qianwenmass" },
@@ -94,12 +121,12 @@ test("写操作不带令牌或带错令牌回 401", async () => {
   }
 })
 
-test("GET /state 给出分组、模型、设置，回包带 CORS 头且不含令牌", async () => {
+test("GET /state 给出分组、模型、设置，回包回显 Origin 且不含令牌", async () => {
   const { server, base } = await start()
   try {
-    const res = await fetch(base + "/state")
+    const res = await fetch(base + "/state", { headers: { origin: "null", authorization: `Bearer ${TOKEN}` } })
     assert.equal(res.status, 200)
-    assert.equal(res.headers.get("access-control-allow-origin"), "*")
+    assert.equal(res.headers.get("access-control-allow-origin"), "null")
     const body = await res.json()
     assert.deepEqual(body.groups, [
       { name: "千问MASS", id: "qianwenmass" },
@@ -130,19 +157,20 @@ test("POST /apply 校验令牌后把分组交给 applyProposal；缺 group 回 4
 })
 
 test("GET /pending/<分组> 给出待确认方案，没有回 404；/state 列出有待确认方案的分组", async () => {
+  const auth = { authorization: `Bearer ${TOKEN}` }
   const none = await start()
   try {
-    assert.equal((await fetch(none.base + "/pending/free")).status, 404)
-    assert.deepEqual((await (await fetch(none.base + "/state")).json()).pendingGroups, [])
+    assert.equal((await fetch(none.base + "/pending/free", { headers: auth })).status, 404)
+    assert.deepEqual((await (await fetch(none.base + "/state", { headers: auth })).json()).pendingGroups, [])
   } finally {
     stop(none.server)
   }
   const proposal = { ok: true, applied: false, rules: [], diff: [], notes: [], planner: "m" }
   const has = await start({ pending: proposal, pendingGroups: ["free"] })
   try {
-    assert.deepEqual(await (await fetch(has.base + "/pending/free")).json(), proposal)
+    assert.deepEqual(await (await fetch(has.base + "/pending/free", { headers: auth })).json(), proposal)
     assert.deepEqual(has.calls.preview, [{ group: "free", directory: DIR }])
-    assert.deepEqual((await (await fetch(has.base + "/state")).json()).pendingGroups, ["free"])
+    assert.deepEqual((await (await fetch(has.base + "/state", { headers: auth })).json()).pendingGroups, ["free"])
   } finally {
     stop(has.server)
   }
@@ -228,9 +256,9 @@ test("PUT /settings 校验令牌后合并写回，返回保存后的设置", asy
 test("OPTIONS 预检回 204 并放行 authorization、content-type", async () => {
   const { server, base } = await start()
   try {
-    const res = await fetch(base + "/plan", { method: "OPTIONS" })
+    const res = await fetch(base + "/plan", { method: "OPTIONS", headers: { origin: "null" } })
     assert.equal(res.status, 204)
-    assert.equal(res.headers.get("access-control-allow-origin"), "*")
+    assert.equal(res.headers.get("access-control-allow-origin"), "null")
     assert.equal(res.headers.get("access-control-allow-headers"), "authorization, content-type")
   } finally {
     stop(server)
@@ -304,12 +332,101 @@ test("formatApplyResult：成功列规则和备份路径；没有方案、被拒
   assert.ok(stale.includes("方案已失效") && stale.includes("什么都没写"))
 })
 
-test("GET /settings 返回设置（读操作，不要令牌）", async () => {
+test("GET /settings 读接口验令牌：不带令牌 401，带令牌 200", async () => {
   const { server, base } = await start()
   try {
-    const res = await fetch(`${base}/settings`)
+    assert.equal((await fetch(`${base}/settings`)).status, 401)
+    const res = await fetch(`${base}/settings`, { headers: { authorization: `Bearer ${TOKEN}` } })
     assert.equal(res.status, 200)
     assert.deepEqual(await res.json(), { planner: "zcode/GLM-5.3-Flash-Trial", notes: [] })
+  } finally {
+    stop(server)
+  }
+})
+
+test("守卫：外域 Origin 全接口 403（带令牌也一样），deps 零调用——照维护者探针序列", async () => {
+  const { server, base, calls } = await start()
+  const port = Number(new URL(base).port)
+  try {
+    const headers = { origin: "https://evil.example", authorization: `Bearer ${TOKEN}` }
+    for (const [method, path, body] of [
+      ["GET", "/"],
+      ["GET", "/state"],
+      ["GET", "/settings"],
+      ["GET", "/pending/free"],
+      ["PUT", "/settings", '{"planner":"zcode/GLM-5.4"}'],
+      ["POST", "/plan", '{"group":"free"}'],
+      ["POST", "/apply", '{"group":"free"}'],
+    ]) {
+      const res = await rawRequest(port, { method, path, headers, body })
+      assert.equal(res.status, 403, `${method} ${path} 外域 Origin 要 403`)
+      assert.equal(res.headers["access-control-allow-origin"], undefined, "403 不发 CORS 头")
+    }
+    for (const [name, arr] of Object.entries(calls)) assert.deepEqual(arr, [], `${name} 零调用`)
+  } finally {
+    stop(server)
+  }
+})
+
+test("守卫：伪造 Host、端口不对、Host 缺失一律 403", async () => {
+  const { server, base } = await start()
+  const port = Number(new URL(base).port)
+  try {
+    assert.equal((await rawRequest(port, { headers: { host: "evil.example" } })).status, 403, "伪造 Host")
+    assert.equal((await rawRequest(port, { headers: { host: `127.0.0.1:${port + 1}` } })).status, 403, "端口不对")
+    assert.equal((await rawRequest(port, { setHost: false })).status >= 400, true, "Host 缺失被拒（Node 对无 Host 的 HTTP/1.1 请求先回 400，到不了守卫）")
+  } finally {
+    stop(server)
+  }
+})
+
+test("守卫：GET / 带 Origin（含 null）一律 403；导航路径 200 含令牌", async () => {
+  const { server, base } = await start()
+  const port = Number(new URL(base).port)
+  try {
+    for (const origin of ["null", "https://evil.example", `http://127.0.0.1:${port}`]) {
+      assert.equal((await rawRequest(port, { headers: { origin } })).status, 403, `GET / 带 Origin ${origin}`)
+    }
+    const nav = await rawRequest(port, { path: "/" })
+    assert.equal(nav.status, 200)
+    assert.ok(nav.text().includes(`window.__TOKEN__ = "${TOKEN}"`), "导航拿到的页面内嵌令牌")
+  } finally {
+    stop(server)
+  }
+})
+
+test("守卫：读接口无令牌 401；Origin: null 无令牌写 401", async () => {
+  const { server, base } = await start()
+  const port = Number(new URL(base).port)
+  try {
+    for (const path of ["/state", "/settings", "/pending/free"]) {
+      assert.equal((await rawRequest(port, { path, headers: { origin: "null" } })).status, 401, `${path} 无令牌`)
+    }
+    for (const [method, path, body] of [
+      ["POST", "/plan", '{"group":"g"}'],
+      ["POST", "/apply", '{"group":"g"}'],
+      ["POST", "/undo", '{"group":"g"}'],
+      ["PUT", "/settings", "{}"],
+    ]) {
+      assert.equal((await rawRequest(port, { method, path, headers: { origin: "null" }, body })).status, 401, `${method} ${path} 无令牌`)
+    }
+  } finally {
+    stop(server)
+  }
+})
+
+test("守卫：CORS 回显 null / 自己原样，无 Origin 不发；GET /hello 保持公开", async () => {
+  const { server, base } = await start()
+  const port = Number(new URL(base).port)
+  try {
+    const nul = await rawRequest(port, { path: "/state", headers: { origin: "null", authorization: `Bearer ${TOKEN}` } })
+    assert.equal(nul.headers["access-control-allow-origin"], "null")
+    assert.equal(nul.headers.vary, "Origin")
+    const own = await rawRequest(port, { path: "/hello", headers: { origin: `http://localhost:${port}` } })
+    assert.equal(own.headers["access-control-allow-origin"], `http://localhost:${port}`)
+    const none = await rawRequest(port, { path: "/hello" })
+    assert.equal(none.headers["access-control-allow-origin"], undefined)
+    assert.equal(none.headers.vary, undefined)
   } finally {
     stop(server)
   }
