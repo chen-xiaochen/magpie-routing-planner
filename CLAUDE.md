@@ -18,15 +18,12 @@ Plan 模式内只写计划文件（`~/.claude/plans/`，门控放行），审批
 <!-- doukui -->
 
 <!-- doukui-fusion-start -->
-## Doukui × Superpowers 分工
+## Doukui 主导 × Superpowers 辅助分工
 
-- 本项目以 **Doukui Harness** 为宏观调度层，**Superpowers** 为方法论纪律层
-- **选主**：多 WP/目标驱动 → Doukui 主导；单 plan/探索性 → SP 主导；默认 Doukui 主导
-- **总指挥唯一**：Doukui loop/dispatcher 主导流程时，SP executing-plans 仅作单 WP 内部参考
-- **进度统一出口**：走 Doukui progress-tracker（PROGRESS.md / task.md），禁止双写
-- **方法论强制**：Teamee 内部遵循 TDD + verification + systematic-debugging
-- **门控归 Doukui**：P1 human-checkpoint、P3 checklist，SP 不绕过
-- **P0 走 spec → plan**：先 SP brainstorming 产 spec，再 doukui-plan 产 plan-reader 契约计划（docs/plan/）
+- **Doukui 完全主导**：全流程唯一总指挥（`skill-doukui-plan` 产 `docs/plan/` → `ExitPlanMode` P1 审批 → `skill-agentic-loop` / `skill-agent-dispatcher` 调度执行 → `doukui verify` P3 验收 → P4 汇报）
+- **Superpowers 辅助支援**：仅作内部质量支援层（Teamee 写码前用 TDD、Lead 重派前用 `systematic-debugging`；需求模糊时可做轻量澄清；验收与代码审查归 Doukui verify / code-reviewer 角色），不担任流程主导、不走 `superpowers:writing-plans` / `executing-plans`
+- **进度与门控唯一出口**：进度统一走 Doukui（`PROGRESS.md` / `task.md`），门控统一归 Doukui（P1 / P3），禁止双写或绕过
+- **规划直入 Doukui**：新功能/改造直接进 Plan 模式用 `skill-doukui-plan` 产出 plan-reader 契约计划（`docs/plan/`），无需先走 SP 重型 spec 流程
 <!-- doukui-fusion-end -->
 
 ## magpie 插件开发
