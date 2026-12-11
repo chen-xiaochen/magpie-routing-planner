@@ -39,11 +39,14 @@ test("服务页含令牌注入和界面要素；/ui.js、/ui.css 可取，路径
   try {
     const html = await (await fetch(base + "/")).text()
     assert.ok(html.includes(`window.__TOKEN__ = "${TOKEN}"`), "令牌内嵌进页面")
-    for (const id of ["group", "planner", "request", "plan", "busy", "notes", "note-add", "notes-save", "status", "result", "result-title", "result-state", "rules-body", "diff", "plan-notes", "backup", "undo", "propose-actions", "apply", "regen", "backup-row"]) {
+    for (const id of ["group", "planner", "request", "plan", "classifier", "notes", "note-add", "notes-save", "status", "result", "result-title", "result-state", "rules-body", "diff", "plan-notes", "backup", "undo", "propose-actions", "apply", "regen", "backup-row"]) {
       assert.ok(html.includes(`id="${id}"`), `界面要有 ${id}`)
     }
     assert.ok(html.includes('href="ui.css"'), "样式走外部文件（相对路径，代理子路径下也能落对）")
     assert.ok(html.includes('src="ui.js"'), "脚本走外部文件（相对路径）")
+    // 操作行在规则表上方：方案出来按钮就在手边，规则再长不用滚到底找
+    assert.ok(html.indexOf('id="propose-actions"') < html.indexOf('id="rules-body"'), "「应用到分组/重新生成」在规则表前")
+    assert.ok(!html.includes('id="busy"'), "loading 走按钮内嵌，独立 spinner 元素已去掉")
 
     const js = await fetch(base + "/ui.js")
     assert.equal(js.status, 200)
@@ -57,13 +60,22 @@ test("服务页含令牌注入和界面要素；/ui.js、/ui.css 可取，路径
     assert.ok(!/fetch\("\//.test(jsText), "没有绝对路径的 fetch")
     assert.ok(jsText.includes('new Option("先选一个规划模型", "")'), "没选过规划模型时下拉第一项放占位")
     assert.ok(jsText.includes('setStatus("先选一个规划模型", "err")'), "没选规划模型点「开始规划」提示先选")
+    assert.ok(jsText.includes("规划中…") && jsText.includes("应用中…"), "两个主操作跑起来换进行时文案")
+    assert.ok(jsText.includes('classList.add("loading")'), "loading 是按钮内嵌 spinner")
+    assert.ok(jsText.includes('classifier: $("classifier").value'), "应用写回带上所选意图判断模型")
+    assert.ok(jsText.includes("fillClassifier"), "方案渲染时填意图判断模型下拉")
 
     const css = await fetch(base + "/ui.css")
     assert.equal(css.status, 200)
     assert.match(css.headers.get("content-type") || "", /text\/css/)
     const cssText = await css.text()
-    assert.ok(cssText.includes('--bg:'), "css 有主题变量")
+    assert.ok(cssText.includes("--bg:"), "css 有主题变量")
     assert.ok(cssText.includes('data-theme="dark"'), "css 有暗色主题")
+    // 色板钉住 magpie 原值（暗/亮），防止后续改动悄悄漂离原生观感
+    assert.ok(cssText.includes("#1b1c20") && cssText.includes("#f2f2f5"), "背景取 magpie 原值")
+    assert.ok(cssText.includes("#a5b4fc") && cssText.includes("#4f46e5"), "强调色取 magpie 原值")
+    assert.ok(cssText.includes("--accent-soft:"), "主模型 chip 用 accent-soft")
+    assert.ok(cssText.includes(".loading::before"), "按钮内嵌 loading spinner 的样式")
 
     const dup = await fetch(base + "/ui/%2e%2e/src/service.js")
     assert.equal(dup.status, 404, "编码的 ../ 穿越被挡")

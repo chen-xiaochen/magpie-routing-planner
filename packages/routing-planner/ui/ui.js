@@ -3,11 +3,14 @@
 // 服务页不在插件页的 CSP 里（connect-src 'none' 只管插件页），同源 fetch 直接用。
 // 接口一律相对路径：经 magpie web 打开时页面落在 …/_magpie/service/ 子路径下，绝对路径会打到 magpie 根上。
 // 读写请求都带 Bearer 令牌（服务渲染页面时内嵌的 window.__TOKEN__）。
-// 主题：URL ?theme=dark|light 优先（插件入口页把 magpie 的主题传过来），没有就跟系统偏好。
+// 主题：URL ?theme=dark|light 优先（插件入口页把 magpie 的主题传过来），没有就跟系统偏好，切换实时跟随。
 ;(() => {
   const theme = new URLSearchParams(location.search).get("theme")
+  const media = matchMedia("(prefers-color-scheme: dark)")
   document.documentElement.dataset.theme =
-    theme === "dark" || theme === "light" ? theme : matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light"
+    theme === "dark" || theme === "light" ? theme : media.matches ? "dark" : "light"
+  // URL 没指定主题时，系统偏好切换实时跟随
+  if (!theme) media.addEventListener("change", (e) => (document.documentElement.dataset.theme = e.matches ? "dark" : "light"))
 
   const $ = (id) => document.getElementById(id)
   const headers = { "content-type": "application/json", authorization: `Bearer ${window.__TOKEN__ || ""}` }
@@ -65,9 +68,28 @@
       })
       .join("")
 
+  // 意图判断模型下拉：第一项「按方案默认」= 不覆盖（方案建议是什么写什么）；
+  // 方案生效值和分组现值各占一项（和生效值不同才标注），其余可选项是全部模型和分组。
+  const fillClassifier = (r) => {
+    const opts = [{ label: "按方案默认", value: "" }]
+    const seen = new Set([""])
+    const push = (label, value) => {
+      if (!seen.has(value)) {
+        opts.push({ label, value })
+        seen.add(value)
+      }
+    }
+    if (r.classifier) push(r.classifier === r.groupClassifier ? r.classifier : `${r.classifier}（方案建议）`, r.classifier)
+    if (r.groupClassifier) push(`${r.groupClassifier}（分组现用）`, r.groupClassifier)
+    for (const m of state.models || []) push(m.id, m.id)
+    for (const g of state.groups || []) push(`group/${g.id}`, `group/${g.id}`)
+    fillSelect($("classifier"), opts, r.classifier || "", "没有可选模型")
+  }
+
   const renderRules = (r) => {
     $("rules-body").innerHTML = rulesRows(r.rules, r.retainedCount)
-    const diff = r.diff || []
+    const clfDiff = r.classifier && r.classifier !== r.groupClassifier ? [`意图判断模型换成 ${r.classifier}`] : []
+    const diff = [...clfDiff, ...(r.diff || [])]
     $("diff").innerHTML = (diff.length ? diff : ["和上一版一样"]).map((d) => `<li>${esc(d)}</li>`).join("")
     const notes = r.notes || []
     $("plan-notes-block").hidden = !notes.length
@@ -85,6 +107,7 @@
 
   const renderPreview = (r) => {
     renderRules(r)
+    fillClassifier(r)
     showMode("preview")
     setStatus("")
   }
@@ -109,16 +132,21 @@
     }
   }
 
-  const withBusy = async (buttons, run) => {
-    for (const b of buttons) $(b).disabled = true
-    $("busy").hidden = false
+  // 批内按钮全禁用；正在跑的那个换进行时文案、内嵌 spinner（样式在 ui.css 的 button.loading）。
+  const withBusy = async (ids, loadingId, loadingText, run) => {
+    for (const b of ids) $(b).disabled = true
+    const btn = $(loadingId)
+    const label = btn.textContent
+    btn.classList.add("loading")
+    btn.textContent = loadingText
     try {
       await run()
     } catch (e) {
       setStatus(`连不上本地服务：${e.message}`, "err")
     } finally {
-      for (const b of buttons) $(b).disabled = false
-      $("busy").hidden = true
+      for (const b of ids) $(b).disabled = false
+      btn.classList.remove("loading")
+      btn.textContent = label
     }
   }
 
@@ -136,7 +164,7 @@
     }
     $("result").hidden = true
     setStatus("")
-    await withBusy(["plan", "regen"], async () => {
+    await withBusy(["plan", "regen"], "plan", "规划中…", async () => {
       const res = await fetch("plan", {
         method: "POST",
         headers,
@@ -156,11 +184,12 @@
   $("regen").onclick = plan
 
   // 用户看过方案后点「应用到分组」才写回（服务端先备份）。
+  // 带上「意图判断模型」下拉所选：改了才覆盖方案建议，空串（按方案默认）不带。
   $("apply").onclick = async () => {
     const group = $("group").value
     if (!group) return
-    await withBusy(["apply", "regen"], async () => {
-      const res = await fetch("apply", { method: "POST", headers, body: JSON.stringify({ group }) })
+    await withBusy(["apply", "regen"], "apply", "应用中…", async () => {
+      const res = await fetch("apply", { method: "POST", headers, body: JSON.stringify({ group, classifier: $("classifier").value }) })
       const r = await res.json()
       if (r.error) setStatus(r.error, "err")
       else if (r.ok) {
@@ -204,7 +233,7 @@
       ? notes
           .map(
             (n, i) =>
-              `<div class="note-row"><code>${esc(n.model || "所有模型")}</code><span>${esc(n.note)}</span><label class="nofb"><input type="checkbox" data-nofb="${i}" ${n.noFallback ? "checked" : ""}>不进替补</label><button type="button" data-del="${i}">删</button></div>`,
+              `<div class="note-row"><code>${esc(n.model || "所有模型")}</code><span>${esc(n.note)}</span><label class="nofb"><input type="checkbox" data-nofb="${i}" ${n.noFallback ? "checked" : ""}>不进替补</label><button type="button" class="quiet" data-del="${i}">删</button></div>`,
           )
           .join("")
       : `<div class="note-row muted">还没有备注</div>`

@@ -142,13 +142,38 @@ test("GET /state 给出分组、模型、设置，回包回显 Origin 且不含�
   }
 })
 
-test("POST /apply 校验令牌后把分组交给 applyProposal；缺 group 回 400", async () => {
+test("POST /apply 校验令牌后把分组交给 applyProposal；缺 group 回 400；classifier 只透传非空字符串", async () => {
   const { server, base, calls } = await start()
   try {
     const res = await fetch(base + "/apply", { method: "POST", headers: { authorization: `Bearer ${TOKEN}` }, body: '{"group":"free"}' })
     assert.equal(res.status, 200)
     assert.equal((await res.json()).applied, true)
     assert.deepEqual(calls.apply, [{ group: "free", directory: DIR }])
+    // 页面的意图判断模型下拉：改了才带 classifier，空串/非字符串不带（applyProposal 落回方案建议）
+    const pick = await fetch(base + "/apply", {
+      method: "POST",
+      headers: { authorization: `Bearer ${TOKEN}`, "content-type": "application/json" },
+      body: '{"group":"free","classifier":"zcode/GLM-5.3"}',
+    })
+    assert.equal(pick.status, 200)
+    const empty = await fetch(base + "/apply", {
+      method: "POST",
+      headers: { authorization: `Bearer ${TOKEN}`, "content-type": "application/json" },
+      body: '{"group":"free","classifier":""}',
+    })
+    assert.equal(empty.status, 200)
+    const notStr = await fetch(base + "/apply", {
+      method: "POST",
+      headers: { authorization: `Bearer ${TOKEN}`, "content-type": "application/json" },
+      body: '{"group":"free","classifier":123}',
+    })
+    assert.equal(notStr.status, 200)
+    assert.deepEqual(calls.apply, [
+      { group: "free", directory: DIR },
+      { group: "free", directory: DIR, classifier: "zcode/GLM-5.3" },
+      { group: "free", directory: DIR },
+      { group: "free", directory: DIR },
+    ])
     const bad = await fetch(base + "/apply", { method: "POST", headers: { authorization: `Bearer ${TOKEN}` }, body: "{}" })
     assert.equal(bad.status, 400)
   } finally {

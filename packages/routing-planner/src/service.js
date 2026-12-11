@@ -64,8 +64,7 @@ const pageHTML = (token) => `<!doctype html>
   </div>
   <textarea id="request" rows="2" placeholder="想让规则怎么变，一句话，可留空"></textarea>
   <div class="row">
-    <button id="plan">开始规划</button>
-    <span id="busy" class="spinner" hidden></span>
+    <button id="plan" class="primary">开始规划</button>
   </div>
   <p id="hint" hidden></p>
 </section>
@@ -76,7 +75,7 @@ const pageHTML = (token) => `<!doctype html>
     <input id="note-model" placeholder="模型 id，可留空">
     <input id="note-text" placeholder="备注内容">
     <label class="nofb"><input id="note-nofb" type="checkbox">不进替补</label>
-    <button id="note-add">添加</button>
+    <button id="note-add" class="secondary">添加</button>
     <button id="notes-save">保存备注</button>
   </div>
 </section>
@@ -84,6 +83,11 @@ const pageHTML = (token) => `<!doctype html>
 <section class="card" id="result" hidden>
   <h2 id="result-title">方案</h2>
   <p id="result-state" class="state"></p>
+  <div class="row propose-actions" id="propose-actions" hidden>
+    <span class="clf"><label for="classifier">意图判断模型</label><select id="classifier"></select></span>
+    <button id="apply" class="primary">应用到分组</button>
+    <button id="regen" class="secondary">重新生成</button>
+  </div>
   <table>
     <thead><tr><th>条件</th><th>主模型</th><th>替补</th><th>思考强度</th></tr></thead>
     <tbody id="rules-body"></tbody>
@@ -94,13 +98,9 @@ const pageHTML = (token) => `<!doctype html>
     <h2>规划说明</h2>
     <ul id="plan-notes"></ul>
   </div>
-  <div class="row propose-actions" id="propose-actions" hidden>
-    <button id="apply">应用到分组</button>
-    <button id="regen" class="secondary">重新生成</button>
-  </div>
   <div class="row backup-row" id="backup-row" hidden>
     <p class="backup">备份 <code id="backup"></code></p>
-    <button id="undo">恢复上一版</button>
+    <button id="undo" class="secondary">恢复上一版</button>
   </div>
 </section>
 <script>window.__TOKEN__ = ${JSON.stringify(token)}</script>
@@ -185,11 +185,16 @@ export async function handle(method, pathname, headers, rawBody, { token, direct
   }
 
   // 应用待确认的方案：用户看过方案后点「应用到分组」。和规划共用单飞位，同一分组不能边规划边应用。
+  // classifier 是页面「意图判断模型」下拉的覆盖值：非空字符串才带（不带时 applyProposal 落回方案建议）。
   if (method === "POST" && pathname === "/apply") {
     const args = parseBody(rawBody)
     if (!args || typeof args.group !== "string" || args.group === "") return json(400, { error: "要 JSON：{group}" })
     if (flights.has(args.group)) return json(409, { error: `分组 ${args.group} 已有一个规划在跑，等它结束再应用` })
-    const p = deps.applyProposal({ group: args.group, directory })
+    const p = deps.applyProposal({
+      group: args.group,
+      directory,
+      ...(typeof args.classifier === "string" && args.classifier !== "" ? { classifier: args.classifier } : {}),
+    })
     flights.set(args.group, p)
     try {
       return json(200, await p)

@@ -160,7 +160,17 @@ export async function runPlan({
     savedAt: new Date(d.now()).toISOString(),
   }
   await d.savePending(directory, group, proposal)
-  return { ok: true, applied: false, ...shape(t.groupDoc, merged), notes, planner: plannerCall, savedAt: proposal.savedAt }
+  return {
+    ok: true,
+    applied: false,
+    ...shape(t.groupDoc, merged),
+    notes,
+    planner: plannerCall,
+    savedAt: proposal.savedAt,
+    // 页面「意图判断模型」下拉用：方案生效值（建议值，没有则沿用分组现值）+ 分组现值
+    classifier: merged.group.classifier ?? null,
+    groupClassifier: t.groupDoc?.group?.classifier ?? null,
+  }
 }
 
 // 把落盘的待确认方案按分组现状摆出来（关掉页面再回来时用）。没有方案返回 null。
@@ -177,12 +187,15 @@ export async function previewPending({ group, directory, deps = {} }) {
     notes: pending.notes ?? [],
     planner: pending.planner,
     savedAt: pending.savedAt,
+    classifier: merged.group.classifier ?? null,
+    groupClassifier: t.groupDoc?.group?.classifier ?? null,
   }
 }
 
 // 应用待确认的方案：重新校验（分组在预览后可能变了）→ 备份 → 导入 → 复核；复核不一致就恢复备份。
-// 这一步不调规划模型，一旦开始就跑完。
-export async function applyProposal({ group, directory, deps = {} }) {
+// 这一步不调规划模型，一旦开始就跑完。classifier 是页面「意图判断模型」下拉的覆盖值：
+// 非空字符串才用（校验时一并归一），否则落回方案里存的建议值。
+export async function applyProposal({ group, directory, classifier, deps = {} }) {
   const d = { runMagpie, loadContext, readPending, clearPending, saveBackup, restoreBackup, readSettings, ...deps }
   const pending = await d.readPending(directory, group)
   if (!pending) return { ok: false, stage: "apply", reason: "没有待确认的方案：先规划一次，看过方案再应用" }
@@ -192,7 +205,8 @@ export async function applyProposal({ group, directory, deps = {} }) {
     await d.clearPending(directory, group)
     return { ok: false, stage: "validate", stale: true, errors: [`分组成员不足两个（现有 ${t.memberIds.length} 个），方案已失效`], reason: "预览之后分组变了，这份方案已失效，请重新规划" }
   }
-  const v = validatePlan({ rules: pending.rules, ...(pending.classifier ? { classifier: pending.classifier } : {}) }, t.vctx)
+  const clf = typeof classifier === "string" && classifier !== "" ? classifier : pending.classifier
+  const v = validatePlan({ rules: pending.rules, ...(clf ? { classifier: clf } : {}) }, t.vctx)
   if (!v.ok) {
     await d.clearPending(directory, group)
     return { ok: false, stage: "validate", stale: true, errors: v.errors, reason: "预览之后分组变了，这份方案已失效，请重新规划" }
@@ -227,6 +241,8 @@ export async function applyProposal({ group, directory, deps = {} }) {
       backupPath,
       notes: pending.notes ?? [],
       planner: pending.planner,
+      classifier: merged.group.classifier ?? null,
+      groupClassifier: t.groupDoc?.group?.classifier ?? null,
     }
   }
   // magpie 拒收且分组没变：方案留著给用户看，重新规划会覆盖它

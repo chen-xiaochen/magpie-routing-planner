@@ -269,8 +269,40 @@ test("previewPending：按分组现状摆出落盘的方案；没有方案返回
   assert.equal(r.applied, false)
   assert.equal(r.rules.length, 3)
   assert.equal(r.planner, PLANNER_LOW)
+  assert.equal(r.classifier, "group/free", "回包带方案生效的判断模型")
+  assert.equal(r.groupClassifier, "group/free", "回带分组现值")
   assert.equal(pending.size, 1, "只是摆出来，不清方案")
   assert.equal(importsOf(mag).length, 0)
+})
+
+test("方案回包带判断模型生效值和分组现值；应用时 classifier 参数覆盖方案建议", async () => {
+  const plan = {
+    classifier: "zcode/GLM-5.3",
+    rules: [{ use: "zcode/GLM-5.3", more: ["zcode/GLM-5.3-Flash"], intent: "easy tasks: short answers" }],
+    notes: [],
+  }
+  const { deps, mag, pending } = makeDeps({ content: JSON.stringify(plan) })
+  const r = await runPlan({ group: GROUP, directory: "C:/x", deadlineMs: 50000, deps })
+  assert.equal(r.classifier, "zcode/GLM-5.3", "生效值取方案建议")
+  assert.equal(r.groupClassifier, "group/free", "分组现值是夹具里的 group/free")
+  assert.equal(pending.get(GROUP).classifier, "zcode/GLM-5.3")
+
+  // 应用时页面下拉改选了另一个：写回用覆盖值
+  const r2 = await applyProposal({ group: GROUP, directory: "C:/x", classifier: "zcode/GLM-5.4", deps })
+  assert.equal(r2.ok, true)
+  assert.equal(r2.applied, true)
+  assert.equal(r2.classifier, "zcode/GLM-5.4", "回包生效值是覆盖后的")
+  assert.equal(r2.groupClassifier, "group/free")
+  const written = JSON.parse(importsOf(mag).at(-1).input)
+  assert.equal(written.group.classifier, "zcode/GLM-5.4")
+  // 覆盖的判断模型也得是已知模型：不在已知表里的整份拒
+  const { deps: deps2, mag: mag2 } = makeDeps({ content: JSON.stringify(plan) })
+  await runPlan({ group: GROUP, directory: "C:/x", deadlineMs: 50000, deps: deps2 })
+  const r3 = await applyProposal({ group: GROUP, directory: "C:/x", classifier: "nope/x", deps: deps2 })
+  assert.equal(r3.ok, false)
+  assert.equal(r3.stage, "validate")
+  assert.ok(r3.errors.some((e) => e.includes("nope/x")), "覆盖值过不了校验要有话说")
+  assert.equal(importsOf(mag2).length, 0, "没写回")
 })
 
 test("应用方案：备份 → 写回（保留规则在前、classifier 换新、其余字段原样）→ 复核过 → 清掉待确认方案", async () => {
