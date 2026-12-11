@@ -35,6 +35,19 @@
     if (items.some((it) => it.value === current)) sel.value = current
   }
 
+  // 分组列表每次点开下拉都重新拉：magpie 里新建的组，不用重启就能选到。
+  // ponytail: focus 时拉整份 state 而不是加个轻量 /groups 接口——点下拉才发生，频度极低，不够快再加。
+  const fillGroups = (groups) =>
+    fillSelect($("group"), groups.map((g) => ({ label: g.name, value: g.id })), $("group").value, "没有可选分组")
+  $("group").addEventListener("focus", async () => {
+    try {
+      const s = await (await fetch("state", { headers })).json()
+      if (Array.isArray(s.groups)) fillGroups(s.groups)
+    } catch {
+      // 拉不到就保持原列表
+    }
+  })
+
   // 条件列：intent 文字、压缩、tokens 阈值、带图；useEffort 落「思考强度」列。
   const condText = (r) =>
     [r.intent && `意图「${r.intent}」`, r.compact && "压缩", r.tokens && `长度达到 ${r.tokens}`, r.images && "带图"]
@@ -265,7 +278,7 @@
       setStatus(`拉取状态失败：${e.message}`, "err")
       return
     }
-    fillSelect($("group"), state.groups.map((g) => ({ label: g.name, value: g.id })), "", "没有可选分组")
+    fillGroups(state.groups)
     fillSelect(
       $("planner"),
       state.models.map((m) => ({ label: m.display_name || m.id, value: m.id })),
