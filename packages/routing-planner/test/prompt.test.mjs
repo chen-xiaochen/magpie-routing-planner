@@ -96,3 +96,19 @@ test("noFallback 备注渲染成硬性要求写进 user 消息", () => {
   assert.match(user, /【硬性要求】/)
   assert.match(user, /不得把它放进任何规则的替补/)
 })
+
+test("判断模型候选清单进 user 消息；system 限定只能从清单里逐字选", () => {
+  const msgs = buildPlannerMessages({
+    table: [],
+    notes: [],
+    currentRules: [],
+    memberIds: ["zcode/GLM-5.3-Flash-Trial", "zcode/GLM-5.3"],
+    classifierCandidates: ["group/free", "zcode/GLM-5.3-Flash-Trial", "zcode/GLM-5.3", "group/zz"],
+  })
+  const user = msgs.find((m) => m.role === "user").content
+  assert.ok(user.includes("【判断模型候选】"))
+  for (const c of ["zcode/GLM-5.3-Flash-Trial", "zcode/GLM-5.3", "group/free", "group/zz"]) {
+    assert.ok(user.includes(c), `候选清单缺 ${c}`)
+  }
+  assert.ok(msgs[0].content.includes("只能从【判断模型候选】清单里逐字选"))
+})

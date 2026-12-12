@@ -1,5 +1,5 @@
 // [unit] 服务：无令牌/错令牌写操作 401；同分组并发 409、跑完摘掉；GET /state 形状（分组、模型、设置，不含令牌）；
-// POST /plan 参数透传给 runPlan（页面时限 120000/100000）；POST /undo 恢复最近备份；PUT /settings 合并写回；
+// POST /plan 参数透传给 runPlan（页面时限 240000/200000）；POST /undo 恢复最近备份；PUT /settings 合并写回；
 // OPTIONS 预检放行 authorization、content-type；GET / 内嵌令牌。
 // 来源守卫：伪造/缺失 Host 403；外域 Origin 全接口 403；GET / 只回导航；读接口验令牌；CORS 回显放行的 Origin。
 // 另加：parseGroups 容错解析（真实 magpie groups 样例）；index.mjs 只导出一个插件函数；工具 args 的 group 必填。
@@ -201,7 +201,7 @@ test("GET /pending/<分组> 给出待确认方案，没有回 404；/state 列�
   }
 })
 
-test("POST /plan 校验令牌并把参数透传给 runPlan（页面时限 120000/100000）；缺 group 回 400", async () => {
+test("POST /plan 校验令牌并把参数透传给 runPlan（页面时限 240000/200000）；缺 group 回 400", async () => {
   const { server, base, calls } = await start()
   try {
     const res = await fetch(base + "/plan", {
@@ -211,7 +211,7 @@ test("POST /plan 校验令牌并把参数透传给 runPlan（页面时限 120000
     })
     assert.equal(res.status, 200)
     assert.deepEqual(calls.runPlan, [
-      { group: "free", request: "省着点用", planner: "zcode/GLM-5.4", directory: DIR, deadlineMs: 120000, plannerMaxMs: 100000 },
+      { group: "free", request: "省着点用", planner: "zcode/GLM-5.4", directory: DIR, deadlineMs: 240000, plannerMaxMs: 200000 },
     ])
     const bad = await fetch(base + "/plan", { method: "POST", headers: { authorization: `Bearer ${TOKEN}` }, body: '{"request":"x"}' })
     assert.equal(bad.status, 400)

@@ -32,7 +32,7 @@ const SYSTEM = `你是 magpie 路由组的规则规划器。根据分组成员�
 【硬性限制】
 - 每条规则要有一个主模型加至少一个替补，合起来至少两个不同成员。
 - 规划规则 1 到 20 条；intent 意图最多 6 个，每个不超过 200 字符。
-- 有 intent 规则就必须给判断模型 classifier（可以是分组 id，如 group/xxx）。
+- 有 intent 规则就必须给判断模型 classifier，只能从【判断模型候选】清单里逐字选。
 - 不要生成时段、目录、Agent、「当……时」条件或暂停规则；这些由用户手写，会原样保留，你不用复述。
 
 【规则是长期生效的】
@@ -46,10 +46,11 @@ const SYSTEM = `你是 magpie 路由组的规则规划器。根据分组成员�
 【输出格式】只回一段 JSON：
 {"classifier": "<可选，判断模型 id>", "rules": [规划规则…], "notes": ["给用户看的说明，一两句"]}`
 
-export function buildPlannerMessages({ table, notes, currentRules, backupRules, request, memberIds }) {
+export function buildPlannerMessages({ table, notes, currentRules, backupRules, request, memberIds, classifierCandidates }) {
   const user = [
     `【分组成员】每行一个成员，| 分隔指标。use / more 只能从这些 id 里逐字取：${(memberIds || []).join("、")}`,
     (table || []).map(memberLine).join("\n"),
+    `【判断模型候选】有 intent 规则时必须给 classifier，且只能从这些里逐字选：${(classifierCandidates || []).join("、") || "（无）"}`,
     `【模型备注】\n${(notes || []).map((n) => `- ${n.model ? `${n.model}：` : ""}${n.note ?? JSON.stringify(n)}${n.noFallback ? "（【硬性要求】不得把它放进任何规则的替补）" : ""}`).join("\n") || "（无）"}`,
     `【当前规则】\n${JSON.stringify(currentRules || [], null, 2)}`,
     backupRules

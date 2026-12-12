@@ -167,14 +167,14 @@ export async function handle(method, pathname, headers, rawBody, { token, direct
     const args = parseBody(rawBody)
     if (!args || typeof args.group !== "string" || args.group === "") return json(400, { error: "要 JSON：{group, request?, planner?}" })
     if (flights.has(args.group)) return json(409, { error: `分组 ${args.group} 已有一个规划在跑，等它结束再提交` })
-    // 只出方案，不写回。页面路径总时限 120 秒，调规划模型最多 100 秒；写回走 /apply
+    // 只出方案，不写回。页面路径总时限 240 秒，调规划模型最多 200 秒；写回走 /apply
     const p = deps.runPlan({
       group: args.group,
       request: typeof args.request === "string" ? args.request : "",
       planner: typeof args.planner === "string" && args.planner !== "" ? args.planner : undefined,
       directory,
-      deadlineMs: 120000,
-      plannerMaxMs: 100000,
+      deadlineMs: 240000,
+      plannerMaxMs: 200000,
     })
     flights.set(args.group, p)
     try {

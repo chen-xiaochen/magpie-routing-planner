@@ -64,6 +64,8 @@ test("服务页含令牌注入和界面要素；/ui.js、/ui.css 可取，路径
     assert.ok(jsText.includes('classList.add("loading")'), "loading 是按钮内嵌 spinner")
     assert.ok(jsText.includes('classifier: $("classifier").value'), "应用写回带上所选意图判断模型")
     assert.ok(jsText.includes("fillClassifier"), "方案渲染时填意图判断模型下拉")
+    assert.ok(jsText.includes("过程日志"), "失败提示带过程日志路径")
+    assert.ok(jsText.includes("plannerLabel"), "规划模型下拉有 label 函数：同名模型带 id 区分，免得选错供应商")
 
     const css = await fetch(base + "/ui.css")
     assert.equal(css.status, 200)

@@ -70,6 +70,8 @@ function makeDeps({ content, exported, afterImport } = {}) {
     readPending: async (_dir, g) => pending.get(g) ?? null,
     clearPending: async (_dir, g) => pending.delete(g),
     latestBackup: async () => null,
+    // 日志默认假件：单测不碰真实文件系统；要断言日志内容的用例自己覆盖它
+    appendLog: async () => {},
   }
   return { deps, mag, chat, pending }
 }
@@ -137,6 +139,72 @@ test("没有任何条件的规则被拦下，问题清单反馈给规划模型�
   assert.equal(chat.length, 2)
   assert.ok(chat[1].messages.at(-1).content.includes("没有任何条件"))
   assert.equal(importsOf(mag).length, 0)
+})
+
+test("判断模型用分组成员 id（不在 /v1/models 里）也过校验：成员必然是已知模型", async () => {
+  // 复现线上报错：规划模型拿成员表里的 id 当判断模型，当时 /v1/models 恰好没列它
+  const doc = structuredClone(groupDoc)
+  doc.group.members = ["zcode/OnlyMember", "zcode/Other"]
+  doc.group.rules = []
+  const plan = { classifier: "zcode/OnlyMember", rules: [{ use: "zcode/Other", more: ["zcode/OnlyMember"], intent: "an easy task" }] }
+  const { deps } = makeDeps({ content: JSON.stringify(plan) })
+  deps.loadContext = async () => ({ ...makeCtx(), groupDoc: doc, members: buildMembersTable({ groupDoc: doc, usage, models, quotas }) })
+  const r = await runPlan({ group: GROUP, directory: "C:/x", deadlineMs: 50000, deps })
+  assert.equal(r.ok, true)
+  assert.equal(r.classifier, "zcode/OnlyMember")
+  assert.ok(r.logPath.endsWith("log.txt"), "成功结果也带日志路径")
+})
+
+test("规划过程落日志：失败带 logPath，日志记回包、校验错误和已知模型清单", async () => {
+  const { deps } = makeDeps({ content: "我觉得用 GLM-5.4 就挺好，不用改规则。" })
+  const entries = []
+  deps.appendLog = async (_dir, text) => entries.push(text)
+  const r = await runPlan({ group: GROUP, directory: "C:/x", deadlineMs: 50000, deps })
+  assert.equal(r.ok, false)
+  assert.ok(r.logPath.endsWith("log.txt"))
+  assert.ok(entries.some((t) => t.includes("规划开始") && t.includes(GROUP)))
+  assert.ok(entries.some((t) => t.includes("GLM-5.4 就挺好")), "规划模型原始回包进日志")
+  assert.ok(entries.some((t) => t.includes("校验失败")))
+  assert.ok(entries.some((t) => t.includes("已知模型") && t.includes("group/free")), "校验错误附完整已知模型清单")
+})
+
+test("应用被 magpie 拒收：结果带 logPath，日志记拒收原因", async () => {
+  const { deps, mag } = makeDeps({ content: JSON.stringify(GOOD_PLAN) })
+  const entries = []
+  deps.appendLog = async (_dir, text) => entries.push(text)
+  await runPlan({ group: GROUP, directory: "C:/x", deadlineMs: 50000, deps })
+  mag.state.importError = "rule needs a condition"
+  const r = await applyProposal({ group: GROUP, directory: "C:/x", deps })
+  assert.equal(r.ok, false)
+  assert.ok(r.logPath.endsWith("log.txt"))
+  assert.ok(entries.some((t) => t.includes("magpie 拒收") && t.includes("rule needs a condition")))
+})
+
+test("成员不足被拦也落日志；match 通配模式的空成员给专门提示", async () => {
+  const { deps } = makeDeps({ content: JSON.stringify(GOOD_PLAN) })
+  const entries = []
+  deps.appendLog = async (_dir, text) => entries.push(text)
+  const shortDoc = structuredClone(groupDoc)
+  shortDoc.group.members = ["zcode/GLM-5.3"]
+  deps.loadContext = async () => ({ ...makeCtx(), groupDoc: shortDoc })
+  const r = await runPlan({ group: GROUP, directory: "C:/x", deadlineMs: 50000, deps })
+  assert.equal(r.ok, false)
+  assert.ok(r.errors[0].includes("成员不足两个"))
+  assert.ok(entries.some((t) => t.includes("规划被拦") && t.includes("成员不足两个")), "拦截原因进日志")
+
+  // 分组切成 match 通配模式（members 为 null）时报错文案点明模式，免得看着像数据丢了
+  const matchDoc = structuredClone(groupDoc)
+  matchDoc.group.members = null
+  matchDoc.group.match = ["zcode/*"]
+  const { deps: deps2 } = makeDeps({ content: JSON.stringify(GOOD_PLAN) })
+  const entries2 = []
+  deps2.appendLog = async (_dir, text) => entries2.push(text)
+  deps2.loadContext = async () => ({ ...makeCtx(), groupDoc: matchDoc })
+  const r2 = await runPlan({ group: GROUP, directory: "C:/x", deadlineMs: 50000, deps: deps2 })
+  assert.equal(r2.ok, false)
+  assert.ok(r2.errors[0].includes("通配匹配"), "match 模式要有专门提示")
+  assert.ok(r2.errors[0].includes("zcode/*"))
+  assert.ok(entries2.some((t) => t.includes("规划被拦")))
 })
 
 test("没选规划模型：不读分组、不调模型，提示先去插件页面选", async () => {

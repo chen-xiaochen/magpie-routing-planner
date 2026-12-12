@@ -120,15 +120,16 @@
   }
 
   const renderFailure = (r) => {
+    const tail = r.logPath ? `\n过程日志：${r.logPath}` : ""
     if (r.stale) {
       // 方案已失效（预览后分组变了），留在页面上的方案不能再应用
       $("result").hidden = true
-      setStatus(`方案已失效，什么都没写，请重新规划：\n${(r.errors || []).map((e) => `· ${e}`).join("\n")}`, "err")
+      setStatus(`方案已失效，什么都没写，请重新规划：\n${(r.errors || []).map((e) => `· ${e}`).join("\n")}${tail}`, "err")
     } else if (r.stage === "validate") {
-      setStatus(`规划没通过校验，什么都没写，分组保持原样：\n${(r.errors || []).map((e) => `· ${e}`).join("\n")}`, "err")
+      setStatus(`规划没通过校验，什么都没写，分组保持原样：\n${(r.errors || []).map((e) => `· ${e}`).join("\n")}${tail}`, "err")
     } else {
       const what = r.stage === "apply" ? "应用失败" : r.stage === "verify" ? "写回失败" : "规划失败"
-      setStatus(`${what}（${r.stage}）：${r.reason || "没有返回原因"}`, "err")
+      setStatus(`${what}（${r.stage}）：${r.reason || "没有返回原因"}${tail}`, "err")
     }
   }
 
@@ -298,6 +299,13 @@
     }
   }
 
+  // 规划模型下拉的 label：display_name 在列表里唯一就用它（短）；撞名（不同供应商各有一个 GLM-5.3）带 id 区分，免得选错
+  const plannerLabel = (m) => {
+    const name = m.display_name || m.id
+    const dup = (state.models || []).filter((x) => (x.display_name || x.id) === name).length > 1
+    return dup ? `${name}（${m.id}）` : name
+  }
+
   ;(async () => {
     try {
       const res = await fetch("state", { headers })
@@ -310,7 +318,7 @@
     fillGroups(state.groups)
     fillSelect(
       $("planner"),
-      state.models.map((m) => ({ label: m.display_name || m.id, value: m.id })),
+      state.models.map((m) => ({ label: plannerLabel(m), value: m.id })),
       state.settings.planner,
       "没有可选模型",
     )

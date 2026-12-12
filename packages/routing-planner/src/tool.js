@@ -18,11 +18,14 @@ const fmtRule = (r) => {
 
 const failText = (r) => {
   if (!r?.ok) {
+    let head
     if (r?.stage === "validate") {
-      return `${r.stale ? "方案已失效，" : "规划没通过校验，"}什么都没写，分组保持原样：\n${(r.errors || []).map((e) => `- ${e}`).join("\n")}`
+      head = `${r.stale ? "方案已失效，" : "规划没通过校验，"}什么都没写，分组保持原样：\n${(r.errors || []).map((e) => `- ${e}`).join("\n")}`
+    } else {
+      const what = r?.stage === "apply" ? "应用失败" : r?.stage === "verify" ? "写回失败" : "规划失败"
+      head = `${what}（${r?.stage || "未知"}）：${r?.reason || "没有返回原因"}`
     }
-    const what = r?.stage === "apply" ? "应用失败" : r?.stage === "verify" ? "写回失败" : "规划失败"
-    return `${what}（${r?.stage || "未知"}）：${r?.reason || "没有返回原因"}`
+    return r?.logPath ? `${head}\n过程日志：${r.logPath}` : head
   }
   return null
 }
